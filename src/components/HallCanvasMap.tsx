@@ -1,8 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, LocateFixed, Maximize2, Minus, Plus } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Gamepad2,
+  LocateFixed,
+  Maximize2,
+  Minus,
+  Plus,
+} from 'lucide-react';
 import type { CompactBooth, HallKey, ObstacleRect, PlannedRoute, SectionInfo, ServicePoint } from '../types';
 import type { ResolvedTheme } from '../lib/theme';
 import { CANVAS_H, CANVAS_W, getBoothRow, HALL_BY_KEY } from '../lib/venue';
+import { findDirectionalBooth, findNearestBoothToPoint, type NavDirection } from '../lib/spatialNav';
 
 interface HallCanvasMapProps {
   hall: HallKey;
@@ -49,6 +60,7 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
   const [view, setView] = useState<ViewState>({ scale: 0.3, offsetX: 0, offsetY: 0 });
+  const [showDpad, setShowDpad] = useState(false);
   const dragRef = useRef({
     active: false,
     moved: false,
@@ -502,7 +514,61 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
     };
   }, [zoomAt]);
 
-  // Keyboard navigation for single-hall map: Arrow keys / WASD pan, +/- zoom, 0 fit view
+  // Step spatial booth focus by direction (Arrow keys on PC, D-Pad on mobile/iPad)
+  const stepBoothDirection = useCallback(
+    (dir: NavDirection) => {
+      if (hallBooths.length === 0) return;
+
+      let target: CompactBooth | null = null;
+      if (selectedBooth && selectedBooth.h === hall) {
+        target = findDirectionalBooth(selectedBooth, hallBooths, dir);
+      } else {
+        // Nothing selected in this hall yet: focus closest booth to viewport center
+        // (preferring highlighted booths if any match in this hall)
+        const vcx = (size.w / 2 - view.offsetX) / view.scale;
+        const vcy = (size.h / 2 - view.offsetY) / view.scale;
+        const highlightedInHall =
+          highlightBoothCodes.size > 0
+            ? hallBooths.filter((b) => highlightBoothCodes.has(b.c))
+            : [];
+        const pool = highlightedInHall.length > 0 ? highlightedInHall : hallBooths;
+        target = findNearestBoothToPoint(pool, vcx, vcy);
+      }
+
+      if (!target) return;
+      onSelectBooth(target);
+
+      // Keep newly focused booth comfortably inside the visible viewport
+      const wx = target.x + target.w / 2;
+      const wy = target.y + target.ht / 2;
+      setView((prev) => {
+        const nextScale = Math.max(prev.scale, 1.15);
+        const sx = wx * nextScale + prev.offsetX;
+        const sy = wy * nextScale + prev.offsetY;
+        const padX = Math.min(140, size.w * 0.22);
+        const padY = Math.min(140, size.h * 0.22);
+        const rightMargin = detailOpen && size.w >= 1024 ? 430 : 0;
+        const visibleW = Math.max(200, size.w - rightMargin);
+        const needsCenter =
+          nextScale !== prev.scale ||
+          sx < padX ||
+          sx > visibleW - padX ||
+          sy < padY ||
+          sy > size.h - padY;
+        if (!needsCenter) return prev;
+        return {
+          scale: nextScale,
+          offsetX: visibleW / 2 - wx * nextScale,
+          offsetY: size.h / 2 - wy * nextScale,
+        };
+      });
+    },
+    [hallBooths, selectedBooth, hall, size.w, size.h, view.offsetX, view.offsetY, view.scale, highlightBoothCodes, onSelectBooth, detailOpen]
+  );
+
+  // Keyboard navigation for single-hall map:
+  // Arrow keys -> spatial booth-to-booth focus navigation!
+  // Shift + Arrow or WASD -> camera pan; +/- -> zoom; 0 -> fit view
   useEffect(() => {
     if (!keyboardEnabled) return;
     const onKey = (e: KeyboardEvent) => {
@@ -510,7 +576,32 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const step = e.shiftKey ? 220 : 110;
+
+      // Arrow keys without Shift = spatial booth focus stepping
+      if (!e.shiftKey) {
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          stepBoothDirection('up');
+          return;
+        }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          stepBoothDirection('down');
+          return;
+        }
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          stepBoothDirection('left');
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          stepBoothDirection('right');
+          return;
+        }
+      }
+
+      const step = e.shiftKey ? 200 : 110;
       switch (e.key) {
         case 'ArrowUp':
         case 'w':
@@ -554,7 +645,7 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [keyboardEnabled, zoomAt, fitView]);
+  }, [keyboardEnabled, stepBoothDirection, zoomAt, fitView]);
 
   const handleMouseDown = (e: React.MouseEvent) => {
     dragRef.current = {
@@ -758,7 +849,79 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
             <LocateFixed className="h-4 w-4" />
           </button>
         )}
+        <button
+          type="button"
+          onClick={() => setShowDpad((v) => !v)}
+          className={`flex h-10 w-10 items-center justify-center rounded-xl border shadow-md transition ${
+            showDpad
+              ? 'border-sky-500 bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+              : 'border-slate-300 bg-white/95 text-slate-700 hover:border-sky-500 hover:text-sky-600 dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200'
+          }`}
+          title="单手十字方向切摊器（手机/iPad 触控友好）"
+          aria-label="切换悬浮十字切摊器"
+          aria-pressed={showDpad}
+        >
+          <Gamepad2 className="h-4 w-4" />
+        </button>
       </div>
+
+      {/* Floating Thumb D-Pad for Mobile / iPad one-handed spatial booth stepping (top-left on mobile clear of bottom sheet) */}
+      {showDpad && (
+        <div
+          className="absolute top-16 left-3 lg:top-auto lg:bottom-14 z-20 rounded-2xl border border-slate-300/90 bg-white/92 p-2 shadow-xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/92"
+          aria-label="方向切摊控制器"
+        >
+          <div className="grid grid-cols-3 gap-1 w-[132px]">
+            <div />
+            <button
+              type="button"
+              onClick={() => stepBoothDirection('up')}
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-800 active:bg-sky-600 active:text-white dark:bg-slate-800 dark:text-slate-100"
+              aria-label="向上切相邻摊位"
+            >
+              <ArrowUp className="h-4 w-4" />
+            </button>
+            <div />
+            <button
+              type="button"
+              onClick={() => stepBoothDirection('left')}
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-800 active:bg-sky-600 active:text-white dark:bg-slate-800 dark:text-slate-100"
+              aria-label="向左跨过道切摊位"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => stepBoothDirection('up')}
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-600 text-[10px] font-black text-white dark:bg-sky-500 dark:text-slate-950"
+              title="选中最近摊位"
+            >
+              {selectedBooth?.h === hall ? selectedBooth.c.replace(/^[壹贰叁肆伍陆捌]/, '').slice(0, 4) : '选摊'}
+            </button>
+            <button
+              type="button"
+              onClick={() => stepBoothDirection('right')}
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-800 active:bg-sky-600 active:text-white dark:bg-slate-800 dark:text-slate-100"
+              aria-label="向右跨过道切摊位"
+            >
+              <ArrowRight className="h-4 w-4" />
+            </button>
+            <div />
+            <button
+              type="button"
+              onClick={() => stepBoothDirection('down')}
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-800 active:bg-sky-600 active:text-white dark:bg-slate-800 dark:text-slate-100"
+              aria-label="向下切相邻摊位"
+            >
+              <ArrowDown className="h-4 w-4" />
+            </button>
+            <div />
+          </div>
+          <div className="mt-1 text-center text-[9px] text-slate-500 dark:text-slate-400">
+            单手切邻摊 · 不误触
+          </div>
+        </div>
+      )}
 
       {/* Bottom Legend Bar */}
       <div
@@ -769,7 +932,7 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
         <span className="font-bold text-slate-900 dark:text-white">{hallMeta.fullLabel}</span>
         <span className="text-slate-500 dark:text-slate-400 truncate">{hallBooths.length} 摊 · {hallMeta.highlights}</span>
         <span className="ml-auto hidden xl:inline text-[10px] text-slate-400 shrink-0">
-          ↑↓←→/WASD 平移 · +/- 缩放 · 0 归位 · [/] 切摊 · Enter 预览
+          ↑↓←→ 逐摊切焦点 · Enter 预览 · WASD 平移 · +/- 缩放 · [/] 筛摊连跳
         </span>
       </div>
     </div>
