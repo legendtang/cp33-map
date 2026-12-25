@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  BookmarkCheck,
+  BookmarkPlus,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -33,6 +35,10 @@ interface WorkDetailModalProps {
   hasNextBooth?: boolean;
   onPrevBooth?: () => void;
   onNextBooth?: () => void;
+  /** Add current booth (and bookmark current work name) directly to route from preview */
+  inRoute?: boolean;
+  wantedWorks?: string[];
+  onBookmarkToRoute?: (workName?: string) => void;
   onClose: () => void;
 }
 
@@ -106,6 +112,9 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
   hasNextBooth = false,
   onPrevBooth,
   onNextBooth,
+  inRoute = false,
+  wantedWorks = [],
+  onBookmarkToRoute,
   onClose,
 }) => {
   const [detail, setDetail] = useState<WorkDetail | null>(() => (work ? detailCache.get(work.id) || null : null));
@@ -165,6 +174,8 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
 
   const images = detail?.images?.length ? detail.images : work?.cover ? [work.cover] : [];
   const activeImg = images[imgIdx] || images[0] || '';
+  const workTitle = detail?.name || work?.name || '';
+  const isWorkSaved = Boolean(inRoute && workTitle && wantedWorks.includes(workTitle));
   const intro = detail?.intro || work?.intro || '';
   const authors = detail?.authors?.length ? detail.authors : work?.authors || [];
   const tags = detail?.tags?.length ? detail.tags : work?.tags || [];
@@ -213,6 +224,13 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
           e.stopPropagation();
           setZoomed((z) => !z);
         }
+        return;
+      }
+
+      if ((k === 'b' || k === 'B') && onBookmarkToRoute) {
+        e.preventDefault();
+        e.stopPropagation();
+        onBookmarkToRoute(workTitle || undefined);
         return;
       }
 
@@ -306,6 +324,39 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+            {/* Direct Add-to-Route / Bookmark Work Button right inside preview! */}
+            {onBookmarkToRoute && (
+              <button
+                type="button"
+                onClick={() => onBookmarkToRoute(workTitle || undefined)}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition border ${
+                  isWorkSaved || (inRoute && !workTitle)
+                    ? 'border-emerald-400 bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:border-emerald-500/50 dark:bg-emerald-500/20 dark:text-emerald-200'
+                    : inRoute
+                    ? 'border-sky-400 bg-sky-100 text-sky-800 hover:bg-sky-200 dark:border-sky-500/50 dark:bg-sky-500/20 dark:text-sky-200'
+                    : 'border-sky-600 bg-sky-600 text-white hover:bg-sky-700 dark:border-sky-500 dark:bg-sky-500 dark:text-slate-950'
+                }`}
+                title="加入逛展路线并记下本刊物 (快捷键 B)"
+              >
+                {isWorkSaved || (inRoute && !workTitle) ? (
+                  <>
+                    <BookmarkCheck className="h-3.5 w-3.5" />
+                    已加逛摊
+                  </>
+                ) : inRoute ? (
+                  <>
+                    <BookmarkPlus className="h-3.5 w-3.5" />
+                    记下这本
+                  </>
+                ) : (
+                  <>
+                    <BookmarkPlus className="h-3.5 w-3.5" />
+                    加入逛摊
+                  </>
+                )}
+              </button>
+            )}
+
             {/* Rapid Work Prev / Next */}
             {worksList.length > 0 && onSelectWorkIndex && (
               <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 overflow-hidden dark:border-slate-700 dark:bg-slate-800">
@@ -686,13 +737,13 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
           </div>
         )}
 
-        {/* Mobile Bottom Thumb Action Bar (big 44px touch targets + swipe tip) */}
+        {/* Mobile Bottom Thumb Action Bar (big 44px touch targets + Add to Route) */}
         <div className="flex sm:hidden items-center justify-between gap-1.5 border-t border-slate-200 bg-white px-2.5 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] dark:border-slate-800 dark:bg-slate-900 shrink-0">
           <button
             type="button"
             disabled={!hasPrevBooth}
             onClick={onPrevBooth}
-            className="flex h-10 flex-1 items-center justify-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-bold text-emerald-800 disabled:opacity-30 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-300"
+            className="flex h-10 px-2.5 items-center justify-center gap-0.5 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-bold text-emerald-800 disabled:opacity-30 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-300"
           >
             <SkipBack className="h-3.5 w-3.5" />
             上摊
@@ -701,25 +752,53 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
             type="button"
             disabled={!hasPrevWork}
             onClick={() => onSelectWorkIndex && onSelectWorkIndex(currentWorkIndex - 1)}
-            className="flex h-10 flex-1 items-center justify-center gap-0.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800 disabled:opacity-30 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-800 disabled:opacity-30 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            aria-label="上一件刊物"
           >
             <ChevronLeft className="h-4 w-4" />
-            上刊
           </button>
+          {onBookmarkToRoute && (
+            <button
+              type="button"
+              onClick={() => onBookmarkToRoute(workTitle || undefined)}
+              className={`flex h-10 flex-1 items-center justify-center gap-1 rounded-xl text-xs font-bold ${
+                isWorkSaved || (inRoute && !workTitle)
+                  ? 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950'
+                  : 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+              }`}
+            >
+              {isWorkSaved || (inRoute && !workTitle) ? (
+                <>
+                  <BookmarkCheck className="h-3.5 w-3.5" />
+                  已加逛摊
+                </>
+              ) : inRoute ? (
+                <>
+                  <BookmarkPlus className="h-3.5 w-3.5" />
+                  记下这本
+                </>
+              ) : (
+                <>
+                  <BookmarkPlus className="h-3.5 w-3.5" />
+                  加入逛摊
+                </>
+              )}
+            </button>
+          )}
           <button
             type="button"
             disabled={!hasNextWork}
             onClick={() => onSelectWorkIndex && onSelectWorkIndex(currentWorkIndex + 1)}
-            className="flex h-10 flex-1 items-center justify-center gap-0.5 rounded-xl bg-sky-600 text-xs font-bold text-white disabled:opacity-30 dark:bg-sky-500 dark:text-slate-950"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-800 disabled:opacity-30 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            aria-label="下一件刊物"
           >
-            下刊
             <ChevronRight className="h-4 w-4" />
           </button>
           <button
             type="button"
             disabled={!hasNextBooth}
             onClick={onNextBooth}
-            className="flex h-10 flex-1 items-center justify-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-bold text-emerald-800 disabled:opacity-30 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-300"
+            className="flex h-10 px-2.5 items-center justify-center gap-0.5 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-bold text-emerald-800 disabled:opacity-30 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-300"
           >
             下摊
             <SkipForward className="h-3.5 w-3.5" />
@@ -729,9 +808,10 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
         {/* Desktop Bottom Shortcut Hint Bar */}
         <div className="hidden sm:flex items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 py-1.5 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-400 shrink-0">
           <div className="flex flex-wrap items-center gap-3">
-            <span><kbd className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-700 dark:text-slate-100">←/→</kbd> 试阅图（末页自动翻下刊）</span>
-            <span><kbd className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-700 dark:text-slate-100">↑/↓</kbd> 切本摊刊物</span>
-            <span><kbd className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-700 dark:text-slate-100">[ / ]</kbd> 直接跳上/下个摊位</span>
+            <span><kbd className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-700 dark:text-slate-100">B</kbd> 加入逛摊/记本</span>
+            <span><kbd className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-700 dark:text-slate-100">←/→</kbd> 试阅图</span>
+            <span><kbd className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-700 dark:text-slate-100">↑/↓</kbd> 切刊物</span>
+            <span><kbd className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-700 dark:text-slate-100">[ / ]</kbd> 跳上/下摊位</span>
             <span><kbd className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-700 dark:text-slate-100">Enter</kbd> 原图放大</span>
             <span><kbd className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-700 dark:text-slate-100">Esc</kbd> 关闭</span>
           </div>

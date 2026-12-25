@@ -36,6 +36,7 @@ import { buildSearchIndex, QUICK_IP_CHIPS, runSearch } from './lib/jargon';
 import { buildIpCatalog, type IpGroup } from './lib/ipCatalog';
 import { HALL_BY_KEY, translateBoothCode } from './lib/venue';
 import { planRoute } from './lib/routing';
+import { decodePlanHash } from './lib/planSync';
 import { useTheme } from './lib/theme';
 import { CloverMap } from './components/CloverMap';
 import { HallCanvasMap } from './components/HallCanvasMap';
@@ -52,6 +53,8 @@ type SidebarTab = 'ips' | 'search' | 'route' | 'jargon' | 'activities';
 
 const STORAGE_STOPS_KEY = 'cp33_route_stops_v1';
 const STORAGE_ENTRY_KEY = 'cp33_entry_mode_v1';
+const STORAGE_IPS_KEY = 'cp33_selected_ips_v1';
+const STORAGE_SECS_KEY = 'cp33_selected_secs_v1';
 
 export default function App() {
   const { preference: themePref, resolved: resolvedTheme, cyclePreference } = useTheme();
@@ -72,8 +75,27 @@ export default function App() {
 
   const [query, setQuery] = useState('');
   const [hallFilter, setHallFilter] = useState<HallKey | 'ALL'>('ALL');
-  const [selectedIpIds, setSelectedIpIds] = useState<Set<string>>(() => new Set());
-  const [selectedSectionIndices, setSelectedSectionIndices] = useState<Set<number>>(() => new Set());
+  const [selectedIpIds, setSelectedIpIds] = useState<Set<string>>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_IPS_KEY);
+      if (saved) {
+        const arr = JSON.parse(saved);
+        if (Array.isArray(arr)) return new Set(arr.filter((x) => typeof x === 'string'));
+      }
+    } catch {}
+    return new Set();
+  });
+  const [selectedSectionIndices, setSelectedSectionIndices] = useState<Set<number>>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_SECS_KEY);
+      if (saved) {
+        const arr = JSON.parse(saved);
+        if (Array.isArray(arr)) return new Set(arr.filter((x) => typeof x === 'number'));
+      }
+    } catch {}
+    return new Set();
+  });
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   const [activeHall, setActiveHall] = useState<HallKey | null>(null);
   const [selectedBooth, setSelectedBooth] = useState<CompactBooth | null>(null);
@@ -84,6 +106,7 @@ export default function App() {
     works: LiveWork[];
     index: number;
     boothLabels: Array<string | undefined>;
+    booths: Array<CompactBooth | undefined>;
   } | null>(null);
   const [expandedSearchSections, setExpandedSearchSections] = useState<Set<number>>(() => new Set());
 
@@ -119,6 +142,18 @@ export default function App() {
       localStorage.setItem(STORAGE_STOPS_KEY, JSON.stringify(routeStops));
     } catch {}
   }, [routeStops]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_IPS_KEY, JSON.stringify(Array.from(selectedIpIds)));
+    } catch {}
+  }, [selectedIpIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_SECS_KEY, JSON.stringify(Array.from(selectedSectionIndices)));
+    } catch {}
+  }, [selectedSectionIndices]);
 
   // PC keyboard shortcuts: '/' focus search, 'Escape' close booth detail
   useEffect(() => {
@@ -179,6 +214,40 @@ export default function App() {
   const searchIndex = useMemo(() => buildSearchIndex(sections, booths), [sections, booths]);
   const ipCatalog = useMemo(() => buildIpCatalog(sections, booths), [sections, booths]);
 
+  // Auto-import cross-device #plan=... sync link once dataset finishes loading
+  useEffect(() => {
+    if (loading || sections.length === 0 || booths.length === 0) return;
+    if (!window.location.hash.startsWith('#plan=')) return;
+    const imported = decodePlanHash(window.location.hash, searchIndex.boothByCode, sections);
+    if (imported && imported.stops.length > 0) {
+      setEntryMode(imported.entryMode);
+      setRouteStops((prev) => {
+        const byCode = new Map(prev.map((s) => [s.boothCode, s]));
+        for (const incoming of imported.stops) {
+          const existing = byCode.get(incoming.boothCode);
+          if (existing) {
+            const mergedWorks = Array.from(
+              new Set([...(existing.wantedWorks || []), ...(incoming.wantedWorks || [])])
+            );
+            byCode.set(incoming.boothCode, {
+              ...existing,
+              done: existing.done || incoming.done,
+              ...(mergedWorks.length > 0 ? { wantedWorks: mergedWorks } : {}),
+            });
+          } else {
+            byCode.set(incoming.boothCode, incoming);
+          }
+        }
+        return Array.from(byCode.values());
+      });
+      setTab('route');
+      setSidebarOpen(true);
+      setMobilePane('panel');
+      setSyncNotice(`已从同步链接导入 ${imported.stops.length} 个逛展摊位，并自动保存到本机！`);
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  }, [loading, sections, booths, searchIndex.boothByCode]);
+
   const searchResults = useMemo(
     () => runSearch(query, sections, booths, searchIndex, hallFilter),
     [query, sections, booths, searchIndex, hallFilter]
@@ -224,6 +293,10 @@ export default function App() {
 
   const plannedRoute = useMemo(() => planRoute(routeStops, entryMode), [routeStops, entryMode]);
   const routeBoothSet = useMemo(() => new Set(routeStops.map((s) => s.boothCode)), [routeStops]);
+  const routeStopByCode = useMemo(
+    () => new Map(routeStops.map((s) => [s.boothCode, s])),
+    [routeStops]
+  );
 
   // Ordered booth navigation queue for rapid Prev/Next booth jumping ([ / ] or inside WorkDetailModal)
   const navBoothList = useMemo(() => {
@@ -279,6 +352,57 @@ export default function App() {
       }
     },
     [routeBoothSet, addBoothToRoute]
+  );
+
+  // Called from WorkDetailModal ("加入逛摊" / "记下这本" / shortcut B):
+  // - If booth isn't in route yet -> adds booth + bookmarks workName
+  // - If booth IS in route and workName isn't saved yet -> appends workName to wantedWorks
+  // - If booth IS in route and workName IS already saved -> removes workName (or removes booth if it had no other saved works)
+  const bookmarkWorkToRoute = useCallback(
+    (booth: CompactBooth, workName?: string) => {
+      const cleanName = (workName || '').trim();
+      setRouteStops((prev) => {
+        const idx = prev.findIndex((s) => s.boothCode === booth.c);
+        if (idx < 0) {
+          const sec = sections[booth.si];
+          return [
+            ...prev,
+            {
+              id: `${booth.c}-${Date.now()}`,
+              boothCode: booth.c,
+              hall: booth.h,
+              shopName: booth.sn,
+              circleName: booth.cn,
+              sectionRaw: sec?.raw || '',
+              sectionPlain: sec?.plain || '',
+              ip: sec?.ip || sec?.raw || booth.c,
+              x: booth.x + booth.w / 2,
+              y: booth.y + booth.ht / 2,
+              done: false,
+              ...(cleanName ? { wantedWorks: [cleanName] } : {}),
+            },
+          ];
+        }
+        const existing = prev[idx];
+        const list = existing.wantedWorks || [];
+        if (cleanName && !list.includes(cleanName)) {
+          const next = prev.slice();
+          next[idx] = { ...existing, wantedWorks: [...list, cleanName] };
+          return next;
+        }
+        if (cleanName && list.includes(cleanName)) {
+          const remaining = list.filter((w) => w !== cleanName);
+          if (remaining.length === 0) {
+            return prev.filter((s) => s.boothCode !== booth.c);
+          }
+          const next = prev.slice();
+          next[idx] = { ...existing, wantedWorks: remaining };
+          return next;
+        }
+        return prev.filter((s) => s.boothCode !== booth.c);
+      });
+    },
+    [sections]
   );
 
   const addRepresentativeSectionStop = useCallback(
@@ -468,6 +592,21 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {/* Sync Import Toast Banner */}
+      {syncNotice && (
+        <div className="flex items-center justify-between gap-2 bg-emerald-600 px-4 py-2 text-xs font-bold text-white shrink-0">
+          <span>{syncNotice}</span>
+          <button
+            type="button"
+            onClick={() => setSyncNotice(null)}
+            className="rounded p-0.5 hover:bg-emerald-700"
+            aria-label="关闭提示"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       {/* Main Responsive Workspace */}
       <div className="relative flex flex-1 min-h-0 overflow-hidden">
@@ -723,6 +862,7 @@ export default function App() {
                                             const b = searchIndex.boothByCircle.get(item.circleId);
                                             return b ? `${b.c} · ${b.sn || HALL_BY_KEY[b.h].shortLabel}` : undefined;
                                           }),
+                                          booths: list.map((item) => searchIndex.boothByCircle.get(item.circleId)),
                                         });
                                       }}
                                       className="rounded bg-white border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-700 hover:border-sky-400 hover:text-sky-700 truncate max-w-[180px] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
@@ -871,6 +1011,7 @@ export default function App() {
                                         ? `${item.booth.c} · ${item.booth.sn || HALL_BY_KEY[item.booth.h].shortLabel}`
                                         : undefined
                                     ),
+                                    booths: list.map((item) => item.booth),
                                   });
                                 }}
                                 className="min-w-0 flex-1 text-left space-y-1"
@@ -1068,6 +1209,7 @@ export default function App() {
               section={sections[selectedBooth.si]}
               activities={activities}
               inRoute={routeBoothSet.has(selectedBooth.c)}
+              wantedWorks={routeStopByCode.get(selectedBooth.c)?.wantedWorks || []}
               boothIndex={navBoothIndex}
               totalBooths={navBoothList.length}
               hasPrevBooth={navBoothIndex > 0}
@@ -1077,6 +1219,7 @@ export default function App() {
               onModalOpenChange={setBoothModalOpen}
               onClose={() => setSelectedBooth(null)}
               onToggleRoute={toggleBoothInRoute}
+              onBookmarkWorkToRoute={bookmarkWorkToRoute}
               onLocateOnMap={locateBooth}
               onFilterSection={(si) => {
                 setHallFilter('ALL');
@@ -1158,18 +1301,26 @@ export default function App() {
       </nav>
       {/* In-app Modals: Official High-Res Guides & Search Work Queue Preview */}
       {guidesOpen && <OfficialGuidesModal onClose={() => setGuidesOpen(false)} />}
-      {searchPreviewQueue && (
-        <WorkDetailModal
-          work={searchPreviewQueue.works[searchPreviewQueue.index] || null}
-          worksList={searchPreviewQueue.works}
-          currentWorkIndex={searchPreviewQueue.index}
-          onSelectWorkIndex={(idx) =>
-            setSearchPreviewQueue((prev) => (prev ? { ...prev, index: idx } : null))
-          }
-          boothLabel={searchPreviewQueue.boothLabels[searchPreviewQueue.index]}
-          onClose={() => setSearchPreviewQueue(null)}
-        />
-      )}
+      {searchPreviewQueue && (() => {
+        const curBooth = searchPreviewQueue.booths[searchPreviewQueue.index];
+        return (
+          <WorkDetailModal
+            work={searchPreviewQueue.works[searchPreviewQueue.index] || null}
+            worksList={searchPreviewQueue.works}
+            currentWorkIndex={searchPreviewQueue.index}
+            onSelectWorkIndex={(idx) =>
+              setSearchPreviewQueue((prev) => (prev ? { ...prev, index: idx } : null))
+            }
+            boothLabel={searchPreviewQueue.boothLabels[searchPreviewQueue.index]}
+            inRoute={curBooth ? routeBoothSet.has(curBooth.c) : false}
+            wantedWorks={curBooth ? routeStopByCode.get(curBooth.c)?.wantedWorks || [] : []}
+            onBookmarkToRoute={
+              curBooth ? (workName) => bookmarkWorkToRoute(curBooth, workName) : undefined
+            }
+            onClose={() => setSearchPreviewQueue(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

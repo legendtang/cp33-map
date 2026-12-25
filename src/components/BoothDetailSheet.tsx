@@ -24,6 +24,7 @@ interface BoothDetailSheetProps {
   section: SectionInfo;
   activities: ActivityItem[];
   inRoute: boolean;
+  wantedWorks?: string[];
   boothIndex?: number;
   totalBooths?: number;
   hasPrevBooth?: boolean;
@@ -33,6 +34,7 @@ interface BoothDetailSheetProps {
   onModalOpenChange?: (open: boolean) => void;
   onClose: () => void;
   onToggleRoute: (booth: CompactBooth) => void;
+  onBookmarkWorkToRoute: (booth: CompactBooth, workName?: string) => void;
   onLocateOnMap: (booth: CompactBooth) => void;
   onFilterSection: (sectionIndex: number) => void;
 }
@@ -44,6 +46,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   section,
   activities,
   inRoute,
+  wantedWorks = [],
   boothIndex = -1,
   totalBooths = 0,
   hasPrevBooth = false,
@@ -53,6 +56,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   onModalOpenChange,
   onClose,
   onToggleRoute,
+  onBookmarkWorkToRoute,
   onLocateOnMap,
   onFilterSection,
 }) => {
@@ -500,6 +504,9 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
           hasNextBooth={hasNextBooth}
           onPrevBooth={onPrevBooth}
           onNextBooth={onNextBooth}
+          inRoute={inRoute}
+          wantedWorks={wantedWorks}
+          onBookmarkToRoute={(workName) => onBookmarkWorkToRoute(booth, workName)}
           onClose={() => setPreviewOpen(false)}
         />
       )}

@@ -131,6 +131,8 @@ export interface RouteStop {
   x: number;
   y: number;
   done: boolean;
+  /** Optional list of specific publication/work names bookmarked at this booth */
+  wantedWorks?: string[];
 }
 
 export interface PlannedLeg {
