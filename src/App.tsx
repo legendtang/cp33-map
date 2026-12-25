@@ -622,7 +622,7 @@ export default function App() {
                           </button>
                         </div>
 
-                        {searchResults.sections.slice(0, 12).map(({ index, section }, cardIdx) => {
+                        {searchResults.sections.slice(0, 12).map(({ index, section, matchedReason }, cardIdx) => {
                           const isExpanded = cardIdx === 0 || expandedSearchSections.has(index);
                           const secBooths = isExpanded
                             ? booths.filter(
@@ -636,7 +636,12 @@ export default function App() {
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0">
-                                <div className="text-sm font-bold text-slate-900 dark:text-white">{section.ip}</div>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-sm font-bold text-slate-900 dark:text-white">{section.ip}</span>
+                                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                                    {matchedReason}
+                                  </span>
+                                </div>
                                 <div className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug mt-0.5">
                                   {section.plain}
                                 </div>

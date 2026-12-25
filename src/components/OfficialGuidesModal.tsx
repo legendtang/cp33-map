@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Maximize2, Minimize2, X } from 'lucide-react';
 
 interface OfficialGuidesModalProps {
@@ -56,9 +57,9 @@ export const OfficialGuidesModal: React.FC<OfficialGuidesModalProps> = ({ initia
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-2 sm:p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 p-2 sm:p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="CP33 官方高清导览大图"
@@ -66,7 +67,7 @@ export const OfficialGuidesModal: React.FC<OfficialGuidesModalProps> = ({ initia
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+      <div className="flex h-[92dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
         <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800 shrink-0">
           <div className="flex items-center gap-1.5 overflow-x-auto">
             {OFFICIAL_GUIDES.map((g) => (
@@ -124,6 +125,7 @@ export const OfficialGuidesModal: React.FC<OfficialGuidesModalProps> = ({ initia
           />
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

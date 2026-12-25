@@ -215,25 +215,19 @@ export function runSearch(
     } else if (n.plain.includes(q)) {
       score = 118;
       reason = '匹配黑话解释 / CP 名';
-    } else if (n.primaryTheme && (n.primaryTheme === q || n.primaryTheme.includes(q))) {
-      score = 104;
-      reason = '匹配 CPP 主原作标签';
     } else if (n.aliases.some((a) => a === q)) {
-      score = 94;
-      reason = '匹配别名 / 角色词';
+      score = 108;
+      reason = '精确匹配官方别名 / 角色词';
     } else if (n.aliases.some((a) => a.includes(q))) {
-      score = 80;
+      score = 92;
       reason = '匹配别名 / 角色词';
-    } else if (n.themes.some((t) => t.includes(q))) {
-      score = 68;
-      reason = '匹配同区跨坑作品标签';
-    } else if (n.tags.some((t) => t.includes(q))) {
-      score = 58;
-      reason = '匹配刊物标签';
     } else if (n.cat.includes(q)) {
-      score = 48;
+      score = 52;
       reason = '匹配分类';
     }
+    // Note: intentionally NOT matching unrelated dedicated IP zones by incidental
+    // historical verifiedThemes/tags from sampled multi-fandom circles (prevents e.g.
+    // searching "银魂" from falsely highlighting Re:0 or 金牌得主 zones).
 
     if (score > 0) {
       // Unlabeled catch-all section shouldn't outrank dedicated IP zones
