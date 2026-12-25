@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -145,9 +146,9 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({ work, boothLab
     return () => window.removeEventListener('keydown', onKey, true);
   }, [images.length, zoomed, onClose]);
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-2 sm:p-4 md:p-6 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 p-2 sm:p-4 md:p-6 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={`刊物预览：${work.name}`}
@@ -155,7 +156,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({ work, boothLab
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+      <div className="flex h-[92dvh] md:h-[88dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
         {/* Top bar */}
         <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800 shrink-0">
           <div className="min-w-0">
@@ -210,7 +211,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({ work, boothLab
                   className={
                     zoomed
                       ? 'max-w-none w-auto h-auto rounded-lg shadow-lg'
-                      : 'max-h-[46dvh] md:max-h-[68dvh] max-w-full object-contain rounded-lg shadow-md'
+                      : 'max-h-[50dvh] md:max-h-[74dvh] max-w-full object-contain rounded-lg shadow-md'
                   }
                 />
               ) : (
@@ -386,6 +387,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({ work, boothLab
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

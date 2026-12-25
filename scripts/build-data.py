@@ -499,13 +499,15 @@ def translate_section(raw: str, gt_entry: dict, count: int, halls: list):
     else:
         plain = base_plain
 
-    # Merge verified themes/tags into aliases for ultra-forgiving search
-    for t in verified_themes[:5] + verified_tags[:6]:
-        if t and t not in aliases:
-            aliases.append(t)
+    # Only keep curated aliases + official sub-street parts (do NOT pollute known IP zones
+    # with unrelated historical cross-fandom themes from 2 sampled circles!)
     for sub in parts:
         if sub and sub not in aliases:
             aliases.append(sub)
+    if prefix not in PREFIX_DICT:
+        for t in verified_themes[:2]:
+            if t and t not in aliases:
+                aliases.append(t)
 
     return {
         "raw": raw,
@@ -530,6 +532,8 @@ def normalize_unlabeled_theme(raw_theme: str) -> tuple[str, str, str]:
     # Direct merges into existing major IPs
     MERGE_MAP = {
         "原创": ("原创 100% / OC（原创角色）", "原创", "官方未标专区 · CPP实测为原创作品"),
+        "银魂": ("银魂（Gintama）", "日漫", "官方未标专区 · CPP实测为银魂"),
+        "《银魂》": ("银魂（Gintama）", "日漫", "官方未标专区 · CPP实测为银魂"),
         "明日方舟": ("明日方舟（Arknights）", "游戏", "官方未标专区 · CPP实测为明日方舟"),
         "原神": ("原神（米哈游）", "游戏", "官方未标专区 · CPP实测为原神"),
         "崩坏星穹铁道": ("崩坏：星穹铁道（米哈游）", "游戏", "官方未标专区 · CPP实测为崩坏：星穹铁道"),
@@ -537,6 +541,21 @@ def normalize_unlabeled_theme(raw_theme: str) -> tuple[str, str, str]:
         "绝区零": ("绝区零（米哈游）", "游戏", "官方未标专区 · CPP实测为绝区零"),
         "鬼灭之刃": ("鬼灭之刃（Demon Slayer）", "日漫", "官方未标专区 · CPP实测为鬼灭之刃"),
         "海贼王": ("海贼王 / 航海王（One Piece）", "日漫", "官方未标专区 · CPP实测为海贼王"),
+        "火影忍者": ("火影忍者（Naruto）", "日漫", "官方未标专区 · CPP实测为火影忍者"),
+        "咒术回战": ("咒术回战（Jujutsu Kaisen）", "日漫", "官方未标专区 · CPP实测为咒术回战"),
+        "全职高手": ("全职高手（蝴蝶蓝作品）", "小说/国创", "官方未标专区 · CPP实测为全职高手"),
+        "文豪野犬": ("文豪野犬（Bungo Stray Dogs）", "日漫", "官方未标专区 · CPP实测为文豪野犬"),
+        "刀剑乱舞": ("刀剑乱舞（Touken Ranbu）", "游戏", "官方未标专区 · CPP实测为刀剑乱舞"),
+        "偶像梦幻祭": ("偶像梦幻祭（Ensemble Stars!!）", "游戏", "官方未标专区 · CPP实测为偶像梦幻祭"),
+        "世界计划": ("世界计划 多彩舞台（Project SEKAI / PJSK）", "游戏", "官方未标专区 · CPP实测为世界计划"),
+        "恋与深空": ("恋与深空（Love and Deepspace）", "游戏", "官方未标专区 · CPP实测为恋与深空"),
+        "代号鸢": ("代号鸢 / 如鸢", "游戏", "官方未标专区 · CPP实测为代号鸢"),
+        "宝可梦": ("任天堂 Nintendo（宝可梦 / 斯普拉遁 / 塞尔达）", "游戏", "官方未标专区 · CPP实测为宝可梦"),
+        "石纪元": ("石纪元（Dr.STONE）", "日漫", "官方未标专区 · CPP实测为石纪元"),
+        "黑塔利亚": ("黑塔利亚（Axis Powers Hetalia / APH）", "日漫", "官方未标专区 · CPP实测为黑塔利亚"),
+        "夏目友人帐": ("夏目友人帐（猫咪老师）", "日漫", "官方未标专区 · CPP实测为夏目友人帐"),
+        "死神": ("死神（BLEACH）", "日漫", "官方未标专区 · CPP实测为死神 BLEACH"),
+        "bleach": ("死神（BLEACH）", "日漫", "官方未标专区 · CPP实测为死神 BLEACH"),
         "最终幻想14": ("最终幻想（FF14 / FF7 等）", "游戏", "官方未标专区 · CPP实测为最终幻想14"),
         "最终幻想7": ("最终幻想（FF14 / FF7 等）", "游戏", "官方未标专区 · CPP实测为最终幻想7"),
         "逆转裁判": ("逆转裁判 / 大逆转裁判", "游戏", "官方未标专区 · CPP实测为逆转裁判"),
@@ -647,7 +666,10 @@ def main():
             m = resolved_sections_meta[sec]
             v_themes = [t for t, _ in m["themes"].most_common(5)]
             v_tags = [t for t, _ in m["tags"].most_common(8)]
-            aliases = list(dict.fromkeys([m["ip"]] + v_themes + v_tags))[:16]
+            # Keep aliases strictly to this canonical IP (avoid cross-fandom bleed from multi-fandom circles)
+            aliases = [m["ip"]]
+            if v_themes and v_themes[0] not in aliases:
+                aliases.append(v_themes[0])
             sections.append({
                 "raw": sec,
                 "ip": m["ip"],
