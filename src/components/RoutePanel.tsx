@@ -8,12 +8,14 @@ import {
   Footprints,
   MapPin,
   Navigation,
+  Share2,
   Sparkles,
   Train,
   Trash2,
 } from 'lucide-react';
 import type { EntryTicketMode, PlannedRoute, RouteStop } from '../types';
 import { ENTRY_PRESETS, EXIT_TO_HONGQIAO, HALL_BY_KEY, translateBoothCode } from '../lib/venue';
+import { encodePlanHash } from '../lib/planSync';
 
 interface RoutePanelProps {
   entryMode: EntryTicketMode;
@@ -39,9 +41,41 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
   const [showHubIn, setShowHubIn] = useState(true);
   const [showHubOut, setShowHubOut] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [syncCopied, setSyncCopied] = useState(false);
 
   const entry = ENTRY_PRESETS[entryMode];
   const modes: EntryTicketMode[] = ['regular', 'vip', 'coser'];
+
+  const copyTextWithFallback = (text: string, onSuccess: () => void) => {
+    const fallback = () => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) onSuccess();
+      } catch {}
+    };
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).then(onSuccess, fallback);
+    } else {
+      fallback();
+    }
+  };
+
+  const copySyncLink = () => {
+    const hash = encodePlanHash(entryMode, plannedRoute.orderedStops);
+    const url = `${window.location.origin}${window.location.pathname}${hash}`;
+    copyTextWithFallback(url, () => {
+      setSyncCopied(true);
+      setTimeout(() => setSyncCopied(false), 2400);
+    });
+  };
 
   const copyPlanText = () => {
     const lines: string[] = [
@@ -53,8 +87,9 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
     ];
     plannedRoute.orderedStops.forEach((s, i) => {
       const leg = plannedRoute.legs[i];
+      const wanted = s.wantedWorks && s.wantedWorks.length > 0 ? ` [想买: ${s.wantedWorks.join('、')}]` : '';
       lines.push(
-        `${i + 1}. ${s.done ? '[已打卡] ' : ''}${s.boothCode} · ${s.shopName || s.ip}（${translateBoothCode(s.boothCode, s.hall)}）`
+        `${i + 1}. ${s.done ? '[已打卡] ' : ''}${s.boothCode} · ${s.shopName || s.ip}${wanted}（${translateBoothCode(s.boothCode, s.hall)}）`
       );
       if (leg) {
         lines.push(`   ↳ ${leg.hint}（约 ${leg.distanceMeters}m / ${leg.minutes}分钟）`);
@@ -62,7 +97,7 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
     });
     lines.push('');
     lines.push('【回虹桥枢纽推荐】15:00 后走 1.1/8.1 馆东出口步行约 800m 直达虹桥枢纽商圈；或坐官方免费「虹桥火车站专线」接驳车；15:00 前走 4/5 馆西出口坐 2 号线 1 站回虹桥火车站。');
-    navigator.clipboard?.writeText(lines.join('\n')).then(() => {
+    copyTextWithFallback(lines.join('\n'), () => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     });
@@ -171,14 +206,23 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
             场内最优排线（已自动顺路排序）
           </div>
           {plannedRoute.orderedStops.length > 0 && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 flex-wrap justify-end">
+              <button
+                type="button"
+                onClick={copySyncLink}
+                className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] font-bold text-sky-800 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200"
+                title="生成同步链接发到手机或 iPad，点开自动导入并保存清单"
+              >
+                <Share2 className="h-3 w-3" />
+                {syncCopied ? '已复制链接' : '同步手机'}
+              </button>
               <button
                 type="button"
                 onClick={copyPlanText}
                 className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <Copy className="h-3 w-3" />
-                {copied ? '已复制' : '复制行程'}
+                {copied ? '已复制' : '复制文字'}
               </button>
               <button
                 type="button"
@@ -270,6 +314,18 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
                         <div className="mt-0.5 text-[11px] text-sky-700 dark:text-sky-300/90 truncate">
                           {stop.ip} · {stop.sectionPlain}
                         </div>
+                        {stop.wantedWorks && stop.wantedWorks.length > 0 && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {stop.wantedWorks.map((w) => (
+                              <span
+                                key={w}
+                                className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200"
+                              >
+                                想买：{w}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                         {leg && (
                           <div className="mt-1 flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
                             <Footprints className="h-3 w-3 shrink-0" />
@@ -303,6 +359,9 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
                 );
               })}
             </div>
+            <p className="text-[10px] text-slate-400 dark:text-slate-500 leading-relaxed pt-1">
+              所有路线、已记刊物、打卡进度与 IP 筛选均自动持久化保存在当前浏览器；换设备看请点右上「同步手机」发链接一键导入。
+            </p>
           </>
         )}
       </div>
