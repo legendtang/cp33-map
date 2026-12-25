@@ -1,0 +1,129 @@
+import React, { useEffect, useState } from 'react';
+import { Maximize2, Minimize2, X } from 'lucide-react';
+
+interface OfficialGuidesModalProps {
+  initialTab?: string;
+  onClose: () => void;
+}
+
+const OFFICIAL_GUIDES = [
+  {
+    id: 'entry',
+    label: '游客入场路线',
+    desc: '常服普票(7.1馆) / VIP(1-2馆) / COSER(东登录厅) 官方分流与网约车下客点',
+    url: 'https://imagecdn3.allcpp.cn/upload/2026/12/156ffa27-e9fe-4fc2-b2a6-c386afd589c0.jpg?image_process=format,jpg',
+  },
+  {
+    id: 'exit',
+    label: '游客离场攻略',
+    desc: '15:00前西出口2号线 / 15:00后1-8馆东出口步行800m回虹桥枢纽商圈',
+    url: 'https://imagecdn3.allcpp.cn/upload/2026/12/f88acfa2-2c2c-430b-82ab-4857fc7d4553.jpg?image_process=format,jpg',
+  },
+  {
+    id: 'flow',
+    label: '全馆地图动线',
+    desc: '1.1–8.1馆全馆摊位排号区间与中央广场通道',
+    url: 'https://imagecdn3.allcpp.cn/upload/2026/12/2b478c8e-52aa-460d-80f4-3b93d477383e.jpg?image_process=format,jpg',
+  },
+  {
+    id: 'facilities',
+    label: '餐饮与设施',
+    desc: '医疗点、寄包处、更衣室、免费红糖姜茶点与各区餐饮清单',
+    url: 'https://imagecdn3.allcpp.cn/upload/2026/12/b00b5ea7-1f23-46fd-9c21-be2238927a30.jpg?image_process=format,jpg',
+  },
+  {
+    id: 'shuttle',
+    label: '免费接驳专线',
+    desc: '15:00-19:00 P2/北广场发车：虹桥火车站专线及周边商圈短驳',
+    url: 'https://imagecdn3.allcpp.cn/upload/2026/12/ab1d0e78-ede3-4617-9bb3-24d4961608e1.jpg?image_process=format,jpg',
+  },
+];
+
+export const OfficialGuidesModal: React.FC<OfficialGuidesModalProps> = ({ initialTab = 'entry', onClose }) => {
+  const [activeId, setActiveId] = useState(initialTab);
+  const [zoomed, setZoomed] = useState(false);
+
+  const guide = OFFICIAL_GUIDES.find((g) => g.id === activeId) || OFFICIAL_GUIDES[0];
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-2 sm:p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label="CP33 官方高清导览大图"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="flex h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800 shrink-0">
+          <div className="flex items-center gap-1.5 overflow-x-auto">
+            {OFFICIAL_GUIDES.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => {
+                  setActiveId(g.id);
+                  setZoomed(false);
+                }}
+                className={`shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                  g.id === guide.id
+                    ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                {g.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setZoomed((z) => !z)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-sky-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              {zoomed ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              {zoomed ? '适配宽度' : '原图放大'}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white"
+              aria-label="关闭官方导览图"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="border-b border-slate-200 bg-slate-50 px-4 py-1.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300 shrink-0">
+          {guide.desc}（点图片可放大/还原）
+        </div>
+
+        <div
+          className={`flex-1 overflow-auto bg-slate-100 dark:bg-slate-950 p-3 text-center ${
+            zoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'
+          }`}
+          onClick={() => setZoomed((z) => !z)}
+        >
+          <img
+            src={guide.url}
+            alt={guide.label}
+            className={zoomed ? 'inline-block max-w-none w-auto' : 'inline-block max-w-full h-auto rounded-lg shadow'}
+          />
+        </div>
+      </div>
+    </div>
+  );
+};

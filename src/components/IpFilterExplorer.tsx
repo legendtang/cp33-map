@@ -60,6 +60,8 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
   const [filterText, setFilterText] = useState('');
   const [sortBy, setSortBy] = useState<'count' | 'name'>('count');
   const [expandedIpId, setExpandedIpId] = useState<string | null>(null);
+  const [expandedSubSecIdx, setExpandedSubSecIdx] = useState<number | 'ALL'>('ALL');
+  const [inlineLimit, setInlineLimit] = useState(25);
   const [viewMode, setViewMode] = useState<'ips' | 'booths'>('ips');
   const [boothPageLimit, setBoothPageLimit] = useState(80);
 
@@ -110,6 +112,30 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
   }, [catalog, booths, selectedIpIds, selectedSectionIndices, hallFilter]);
 
   const hasSelection = selectedIpIds.size > 0 || selectedSectionIndices.size > 0;
+
+  // Precompute inline booths for currently expanded IP (fast, instant)
+  const expandedIpBooths = useMemo(() => {
+    if (!expandedIpId) return [];
+    const grp = catalog.find((g) => g.id === expandedIpId);
+    if (!grp) return [];
+    const secSet =
+      expandedSubSecIdx === 'ALL'
+        ? new Set(grp.sections.map((x) => x.index))
+        : new Set([expandedSubSecIdx]);
+    return booths.filter(
+      (b) => secSet.has(b.si) && (hallFilter === 'ALL' || b.h === hallFilter)
+    );
+  }, [expandedIpId, expandedSubSecIdx, catalog, booths, hallFilter]);
+
+  const toggleExpandIp = (id: string) => {
+    if (expandedIpId === id) {
+      setExpandedIpId(null);
+    } else {
+      setExpandedIpId(id);
+      setExpandedSubSecIdx('ALL');
+      setInlineLimit(25);
+    }
+  };
 
   return (
     <div className="space-y-3 pb-8">
@@ -367,10 +393,10 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
                     {isChecked && <Check className="h-3.5 w-3.5 stroke-[3]" />}
                   </button>
 
-                  {/* Main IP Info (click expands sub-streets & booths) */}
+                  {/* Main IP Info (click expands sub-streets & booths directly inline) */}
                   <button
                     type="button"
-                    onClick={() => setExpandedIpId(isExpanded ? null : group.id)}
+                    onClick={() => toggleExpandIp(group.id)}
                     className="min-w-0 flex-1 text-left"
                   >
                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -414,39 +440,29 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => setExpandedIpId(isExpanded ? null : group.id)}
-                    className="mt-0.5 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-white"
-                    aria-label="展开细分街道"
+                    onClick={() => toggleExpandIp(group.id)}
+                    className="mt-0.5 inline-flex items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-bold text-slate-600 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                    aria-label={isExpanded ? '收起摊位列表' : '展开查看摊位列表'}
                   >
-                    {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                    {isExpanded ? '收起' : '看摊'}
+                    {isExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                   </button>
                 </div>
 
-                {/* Expanded Sub-Streets & Quick Actions */}
+                {/* Expanded Inline Booths & Sub-Street Filter */}
                 {isExpanded && (
-                  <div className="border-t border-slate-200/80 bg-slate-50/80 px-3 py-2.5 space-y-2 rounded-b-xl dark:border-slate-700/70 dark:bg-slate-900/60">
+                  <div className="border-t border-slate-200/80 bg-slate-50/80 px-3 py-2.5 space-y-2.5 rounded-b-xl dark:border-slate-700/70 dark:bg-slate-900/60">
                     <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!isChecked) onToggleIp(group.id);
-                          setViewMode('booths');
-                          setBoothPageLimit(80);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-sky-700 dark:bg-sky-500 dark:text-slate-950"
-                      >
-                        看全部 {displayCount} 个摊位
-                      </button>
                       <button
                         type="button"
                         onClick={() => {
                           if (!isChecked) onToggleIp(group.id);
                           onOpenMapWithFilter(group.halls.length === 1 ? group.halls[0] : null);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-sky-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+                        className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-sky-700 dark:bg-sky-500 dark:text-slate-950"
                       >
-                        <MapPin className="h-3 w-3 text-sky-600 dark:text-sky-400" />
-                        地图高亮定位
+                        <MapPin className="h-3 w-3" />
+                        地图高亮这 {displayCount} 摊
                       </button>
                       <button
                         type="button"
@@ -458,47 +474,128 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
                       </button>
                     </div>
 
-                    {/* Sub-streets list (can individually pick a specific CP street!) */}
-                    <div className="space-y-1">
-                      <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                        细分专区 / CP 街道（可单独勾选精准筛摊）：
-                      </div>
-                      {group.sections.map(({ index, section }) => {
-                        const secChecked = selectedSectionIndices.has(index);
-                        return (
-                          <div
-                            key={section.raw || index}
-                            className="flex items-start gap-2 rounded-lg border border-slate-200 bg-white p-2 text-[11px] dark:border-slate-700/70 dark:bg-slate-800/80"
+                    {/* Sub-street filter chips (when IP has multiple streets) */}
+                    {group.sections.length > 1 && (
+                      <div className="space-y-1">
+                        <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                          细分街道/CP（点按筛选下方摊位，勾框可联合高亮）：
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExpandedSubSecIdx('ALL');
+                              setInlineLimit(25);
+                            }}
+                            className={`rounded-md px-2 py-0.5 text-[10px] font-bold border transition ${
+                              expandedSubSecIdx === 'ALL'
+                                ? 'border-sky-600 bg-sky-600 text-white dark:border-sky-400 dark:bg-sky-500 dark:text-slate-950'
+                                : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
                           >
-                            <button
-                              type="button"
-                              onClick={() => onToggleSection(index)}
-                              aria-label={`选择筛选专区 ${section.raw || section.ip}`}
-                              aria-pressed={secChecked}
-                              className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                                secChecked
-                                  ? 'border-amber-500 bg-amber-500 text-white dark:text-slate-950'
-                                  : 'border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-900'
-                              }`}
+                            全部({displayCount})
+                          </button>
+                          {group.sections.map(({ index, section }) => {
+                            const secChecked = selectedSectionIndices.has(index);
+                            const activeSub = expandedSubSecIdx === index;
+                            return (
+                              <div
+                                key={section.raw || index}
+                                className={`inline-flex items-center rounded-md border overflow-hidden text-[10px] ${
+                                  activeSub
+                                    ? 'border-sky-600 bg-sky-50 dark:border-sky-400 dark:bg-sky-950/60'
+                                    : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleSection(index)}
+                                  aria-label={`选择筛选专区 ${section.raw || section.ip}`}
+                                  aria-pressed={secChecked}
+                                  className={`flex h-5 w-5 items-center justify-center border-r border-slate-200 dark:border-slate-700 ${
+                                    secChecked
+                                      ? 'bg-amber-400 text-slate-950'
+                                      : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                  }`}
+                                >
+                                  {secChecked && <Check className="h-3 w-3 stroke-[3]" />}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setExpandedSubSecIdx(index);
+                                    setInlineLimit(25);
+                                  }}
+                                  className="px-1.5 py-0.5 font-semibold text-slate-700 dark:text-slate-200 max-w-[155px] truncate"
+                                  title={`${section.raw}：${section.plain}`}
+                                >
+                                  {section.raw.includes('-') ? section.raw.split('-').slice(1).join('-') : section.raw || '综合'}
+                                  <span className="ml-0.5 opacity-70">({section.count})</span>
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Direct Inline Booth List right inside this IP card! */}
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300">
+                        旗下摊位（共 {expandedIpBooths.length} 摊 · 点击看刊物大图与地图定位）：
+                      </div>
+                      <div className="space-y-1 max-h-[300px] overflow-y-auto pr-0.5">
+                        {expandedIpBooths.slice(0, inlineLimit).map((booth) => {
+                          const added = routeBoothSet.has(booth.c);
+                          const bSec = sections[booth.si];
+                          return (
+                            <div
+                              key={booth.c}
+                              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 hover:border-sky-400 transition dark:border-slate-700/80 dark:bg-slate-800/80"
                             >
-                              {secChecked && <Check className="h-3 w-3 stroke-[3]" />}
-                            </button>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
-                                  {section.raw || section.ip}
-                                </span>
-                                <span className="shrink-0 text-[10px] font-bold text-sky-700 dark:text-sky-300">
-                                  {section.count} 摊
-                                </span>
-                              </div>
-                              <div className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
-                                {section.plain}
-                              </div>
+                              <button
+                                type="button"
+                                onClick={() => onLocateBooth(booth)}
+                                className="min-w-0 flex-1 text-left"
+                              >
+                                <div className="flex items-center gap-1.5">
+                                  <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                                    {booth.c}
+                                  </span>
+                                  <span className="text-[11px] font-bold text-slate-900 dark:text-white truncate">
+                                    {booth.sn || booth.cn || booth.c}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                  {HALL_BY_KEY[booth.h].shortLabel}
+                                  {booth.cn && booth.cn !== booth.sn ? ` · 社团:${booth.cn}` : ''}
+                                  {bSec?.raw && bSec.raw.includes('-') ? ` · ${bSec.raw.split('-').slice(1).join('-')}` : ''}
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onToggleBoothInRoute(booth)}
+                                className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-bold transition ${
+                                  added
+                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                    : 'bg-slate-100 text-slate-700 hover:bg-sky-600 hover:text-white dark:bg-slate-700 dark:text-slate-200'
+                                }`}
+                              >
+                                {added ? '已加' : '+路线'}
+                              </button>
                             </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
+                        {expandedIpBooths.length > inlineLimit && (
+                          <button
+                            type="button"
+                            onClick={() => setInlineLimit((n) => n + 40)}
+                            className="w-full rounded-lg border border-slate-200 bg-white py-1.5 text-[11px] font-bold text-sky-700 hover:border-sky-400 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300"
+                          >
+                            展开更多摊位（还有 {expandedIpBooths.length - inlineLimit} 摊）
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}

@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  ChevronDown,
+  ChevronRight,
   Compass,
   Filter,
   Gift,
+  Image as ImageIcon,
   Layers,
   Loader2,
   Map as MapIcon,
@@ -41,6 +44,9 @@ import { RoutePanel } from './components/RoutePanel';
 import { JargonGlossary } from './components/JargonGlossary';
 import { ActivitiesPanel } from './components/ActivitiesPanel';
 import { IpFilterExplorer } from './components/IpFilterExplorer';
+import { OfficialGuidesModal } from './components/OfficialGuidesModal';
+import { WorkDetailModal } from './components/WorkDetailModal';
+import type { LiveWork } from './types';
 
 type SidebarTab = 'ips' | 'search' | 'route' | 'jargon' | 'activities';
 
@@ -72,6 +78,9 @@ export default function App() {
   const [activeHall, setActiveHall] = useState<HallKey | null>(null);
   const [selectedBooth, setSelectedBooth] = useState<CompactBooth | null>(null);
   const [focusRequest, setFocusRequest] = useState<{ boothCode: string; seq: number } | null>(null);
+  const [guidesOpen, setGuidesOpen] = useState(false);
+  const [searchPreviewWork, setSearchPreviewWork] = useState<{ work: LiveWork; boothLabel?: string } | null>(null);
+  const [expandedSearchSections, setExpandedSearchSections] = useState<Set<number>>(() => new Set());
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -310,6 +319,7 @@ export default function App() {
     setQuery(value);
     setSelectedIpIds(new Set());
     setSelectedSectionIndices(new Set());
+    setExpandedSearchSections(new Set());
   }, []);
 
   const locateBooth = useCallback((booth: CompactBooth) => {
@@ -384,6 +394,17 @@ export default function App() {
               <X className="h-3 w-3" />
             </button>
           )}
+
+          {/* Official High-Res Guides Lightbox Button */}
+          <button
+            type="button"
+            onClick={() => setGuidesOpen(true)}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-semibold text-slate-700 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-sky-400"
+            title="站内查看 CP33 官方高清导览大图（入场/离场/餐饮/接驳车）"
+          >
+            <ImageIcon className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">官方原图</span>
+          </button>
 
           {/* Theme Switcher (Auto / Light / Dark) */}
           <button
@@ -601,7 +622,14 @@ export default function App() {
                           </button>
                         </div>
 
-                        {searchResults.sections.slice(0, 12).map(({ index, section }) => (
+                        {searchResults.sections.slice(0, 12).map(({ index, section }, cardIdx) => {
+                          const isExpanded = cardIdx === 0 || expandedSearchSections.has(index);
+                          const secBooths = isExpanded
+                            ? booths.filter(
+                                (b) => b.si === index && (hallFilter === 'ALL' || b.h === hallFilter)
+                              )
+                            : [];
+                          return (
                           <div
                             key={section.raw || `__empty__-${index}`}
                             className="rounded-xl border border-slate-200 bg-white p-3 space-y-2 shadow-xs dark:border-slate-700/80 dark:bg-slate-800/70"
@@ -619,7 +647,7 @@ export default function App() {
                                 )}
                               </div>
                               <span className="shrink-0 rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
-                                {section.count} 摊
+                                共 {section.count} 摊
                               </span>
                             </div>
 
@@ -627,7 +655,7 @@ export default function App() {
                               <div className="rounded-lg bg-slate-50 p-2 space-y-1 border border-slate-200/80 dark:bg-slate-900/60 dark:border-slate-700/80">
                                 <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
                                   <BookOpen className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                                  实测代表刊物/制品（点摊位可查全摊清单）：
+                                  实测代表刊物（点按直接站内看大图与简介）：
                                 </div>
                                 <div className="flex flex-wrap gap-1">
                                   {section.samples.slice(0, 4).map((w) => (
@@ -636,7 +664,21 @@ export default function App() {
                                       type="button"
                                       onClick={() => {
                                         const b = searchIndex.boothByCircle.get(w.circleId);
-                                        if (b) locateBooth(b);
+                                        setSearchPreviewWork({
+                                          work: {
+                                            id: w.id,
+                                            name: w.name,
+                                            type: w.type,
+                                            theme: w.theme || section.ip,
+                                            tags: w.tag ? w.tag.split('|').filter(Boolean) : [],
+                                            intro: '',
+                                            cover: '',
+                                            saleStatus: null,
+                                            authors: [],
+                                            cppUrl: `https://www.allcpp.cn/d/${w.id}.do`,
+                                          },
+                                          boothLabel: b ? `${b.c} · ${b.sn || HALL_BY_KEY[b.h].shortLabel}` : undefined,
+                                        });
                                       }}
                                       className="rounded bg-white border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-700 hover:border-sky-400 hover:text-sky-700 truncate max-w-[180px] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                                       title={`${w.name} (${w.type})`}
@@ -650,6 +692,23 @@ export default function App() {
                             )}
 
                             <div className="flex flex-wrap items-center gap-1.5">
+                              {cardIdx > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setExpandedSearchSections((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(index)) next.delete(index);
+                                      else next.add(index);
+                                      return next;
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-0.5 rounded-lg border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] font-bold text-sky-800 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200"
+                                >
+                                  {isExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                                  {isExpanded ? '收起摊位' : `展开 ${section.count} 摊`}
+                                </button>
+                              )}
                               {section.halls.map((h) => (
                                 <button
                                   key={h}
@@ -676,8 +735,59 @@ export default function App() {
                                 加专区进路线
                               </button>
                             </div>
+
+                            {/* Inline Expanded Booth List right inside this IP card (auto-open for #1 match) */}
+                            {isExpanded && secBooths.length > 0 && (
+                              <div className="border-t border-slate-200/80 pt-2 space-y-1 dark:border-slate-700/80">
+                                <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                                  该区摊位一览（显示前 {Math.min(18, secBooths.length)} / 共 {secBooths.length} 摊 · 点击直达精图与刊物）：
+                                </div>
+                                <div className="space-y-1 max-h-[220px] overflow-y-auto pr-0.5">
+                                  {secBooths.slice(0, 18).map((b) => {
+                                    const added = routeBoothSet.has(b.c);
+                                    return (
+                                      <div
+                                        key={b.c}
+                                        className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-2 py-1.5 hover:border-sky-400 dark:border-slate-700 dark:bg-slate-900/60"
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => locateBooth(b)}
+                                          className="min-w-0 flex-1 text-left"
+                                        >
+                                          <div className="flex items-center gap-1.5">
+                                            <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                                              {b.c}
+                                            </span>
+                                            <span className="text-[11px] font-bold text-slate-900 dark:text-white truncate">
+                                              {b.sn || b.cn || b.c}
+                                            </span>
+                                          </div>
+                                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                            {HALL_BY_KEY[b.h].shortLabel}
+                                            {b.cn && b.cn !== b.sn ? ` · 社团:${b.cn}` : ''}
+                                          </div>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => toggleBoothInRoute(b)}
+                                          className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-bold ${
+                                            added
+                                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                              : 'bg-white border border-slate-200 text-slate-700 hover:bg-sky-600 hover:text-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                                          }`}
+                                        >
+                                          {added ? '已加' : '+路线'}
+                                        </button>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
 
@@ -685,34 +795,64 @@ export default function App() {
                     {searchResults.works.length > 0 && (
                       <div className="space-y-2">
                         <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                          匹配代表刊物 / 制品（{searchResults.works.length}）
+                          匹配代表刊物 / 制品（{searchResults.works.length}，点击直接看大图与简介）
                         </div>
                         <div className="space-y-1.5">
                           {searchResults.works.slice(0, 15).map((w) => (
-                            <button
+                            <div
                               key={w.id}
-                              type="button"
-                              onClick={() => w.booth && locateBooth(w.booth)}
-                              className="w-full text-left rounded-xl border border-slate-200 bg-white p-2.5 hover:border-emerald-400 transition space-y-1 shadow-xs dark:border-slate-700/80 dark:bg-slate-800/65"
+                              className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5 hover:border-emerald-400 transition shadow-xs dark:border-slate-700/80 dark:bg-slate-800/65"
                             >
-                              <div className="flex items-start justify-between gap-2">
-                                <span className="text-xs font-bold text-slate-900 dark:text-white">{w.name}</span>
-                                {w.type && (
-                                  <span className="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
-                                    {w.type}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                                {w.booth && (
-                                  <span className="font-bold text-rose-700 dark:text-rose-300">
-                                    {w.booth.c} ({HALL_BY_KEY[w.booth.h].shortLabel})
-                                  </span>
-                                )}
-                                <span className="text-emerald-700 dark:text-emerald-300/90">原作：{w.theme || w.section.ip}</span>
-                                {w.booth?.sn && <span className="truncate">摊名：{w.booth.sn}</span>}
-                              </div>
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSearchPreviewWork({
+                                    work: {
+                                      id: w.id,
+                                      name: w.name,
+                                      type: w.type,
+                                      theme: w.theme || w.section.ip,
+                                      tags: w.tag ? w.tag.split('|').filter(Boolean) : [],
+                                      intro: '',
+                                      cover: '',
+                                      saleStatus: null,
+                                      authors: [],
+                                      cppUrl: `https://www.allcpp.cn/d/${w.id}.do`,
+                                    },
+                                    boothLabel: w.booth ? `${w.booth.c} · ${w.booth.sn || HALL_BY_KEY[w.booth.h].shortLabel}` : undefined,
+                                  })
+                                }
+                                className="min-w-0 flex-1 text-left space-y-1"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <span className="text-xs font-bold text-slate-900 dark:text-white">{w.name}</span>
+                                  {w.type && (
+                                    <span className="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                                      {w.type}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                                  {w.booth && (
+                                    <span className="font-bold text-rose-700 dark:text-rose-300">
+                                      {w.booth.c} ({HALL_BY_KEY[w.booth.h].shortLabel})
+                                    </span>
+                                  )}
+                                  <span className="text-emerald-700 dark:text-emerald-300/90">原作：{w.theme || w.section.ip}</span>
+                                  {w.booth?.sn && <span className="truncate">摊名：{w.booth.sn}</span>}
+                                </div>
+                              </button>
+                              {w.booth && (
+                                <button
+                                  type="button"
+                                  onClick={() => locateBooth(w.booth!)}
+                                  className="shrink-0 rounded-lg bg-slate-100 px-2 py-1.5 text-[11px] font-bold text-sky-700 hover:bg-sky-600 hover:text-white dark:bg-slate-700 dark:text-sky-300"
+                                  title="定位到摊位"
+                                >
+                                  定位
+                                </button>
+                              )}
+                            </div>
                           ))}
                         </div>
                       </div>
@@ -846,6 +986,7 @@ export default function App() {
               entryMode={entryMode}
               plannedRoute={plannedRoute}
               theme={resolvedTheme}
+              detailOpen={Boolean(selectedBooth)}
               onSelectHall={(h) => setActiveHall(h)}
             />
           ) : (
@@ -860,6 +1001,7 @@ export default function App() {
               plannedRoute={plannedRoute}
               focusRequest={focusRequest}
               theme={resolvedTheme}
+              detailOpen={Boolean(selectedBooth)}
               onSelectBooth={(b) => setSelectedBooth(b)}
               onBackToOverview={() => setActiveHall(null)}
               onSwitchHall={(h) => setActiveHall(h)}
@@ -954,6 +1096,15 @@ export default function App() {
           <span>路线({routeStops.length})</span>
         </button>
       </nav>
+      {/* In-app Modals: Official High-Res Guides & Search Work Preview */}
+      {guidesOpen && <OfficialGuidesModal onClose={() => setGuidesOpen(false)} />}
+      {searchPreviewWork && (
+        <WorkDetailModal
+          work={searchPreviewWork.work}
+          boothLabel={searchPreviewWork.boothLabel}
+          onClose={() => setSearchPreviewWork(null)}
+        />
+      )}
     </div>
   );
 }

@@ -15,6 +15,7 @@ interface HallCanvasMapProps {
   plannedRoute: PlannedRoute;
   focusRequest: { boothCode: string; seq: number } | null;
   theme: ResolvedTheme;
+  detailOpen: boolean;
   onSelectBooth: (booth: CompactBooth) => void;
   onBackToOverview: () => void;
   onSwitchHall: (hall: HallKey) => void;
@@ -37,6 +38,7 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
   plannedRoute,
   focusRequest,
   theme,
+  detailOpen,
   onSelectBooth,
   onBackToOverview,
   onSwitchHall,
@@ -432,13 +434,71 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
     [hallBooths, view]
   );
 
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
-    zoomAt(factor, e.clientX - rect.left, e.clientY - rect.top);
-  };
+  // Native non-passive wheel & Safari gesture listeners:
+  // prevents MacBook trackpad pinch-to-zoom from zooming the entire browser webpage!
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+
+    const onWheelNative = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = el.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+
+      if (e.ctrlKey) {
+        // Trackpad pinch-to-zoom (Chrome/Edge/Firefox on macOS/Windows) or Ctrl+wheel
+        const clamped = Math.max(-80, Math.min(80, e.deltaY));
+        const factor = Math.exp(-clamped * 0.012);
+        zoomAt(factor, px, py);
+      } else if (Math.abs(e.deltaX) > 0) {
+        // Trackpad two-finger diagonal/horizontal pan
+        setView((prev) => ({
+          ...prev,
+          offsetX: prev.offsetX - e.deltaX,
+          offsetY: prev.offsetY - e.deltaY,
+        }));
+      } else {
+        // Vertical mouse wheel or two-finger vertical zoom
+        const clamped = Math.max(-120, Math.min(120, e.deltaY));
+        const factor = Math.exp(-clamped * 0.0026);
+        zoomAt(factor, px, py);
+      }
+    };
+
+    let gestureBaseScale = 1;
+    const onGestureStart = (e: Event) => {
+      e.preventDefault();
+      gestureBaseScale = 1;
+    };
+    const onGestureChange = (e: Event) => {
+      e.preventDefault();
+      const ge = e as Event & { scale?: number; clientX?: number; clientY?: number };
+      if (typeof ge.scale === 'number' && ge.scale > 0) {
+        const factor = ge.scale / gestureBaseScale;
+        gestureBaseScale = ge.scale;
+        const rect = el.getBoundingClientRect();
+        const px = typeof ge.clientX === 'number' ? ge.clientX - rect.left : rect.width / 2;
+        const py = typeof ge.clientY === 'number' ? ge.clientY - rect.top : rect.height / 2;
+        zoomAt(factor, px, py);
+      }
+    };
+    const onGestureEnd = (e: Event) => {
+      e.preventDefault();
+    };
+
+    el.addEventListener('wheel', onWheelNative, { passive: false });
+    el.addEventListener('gesturestart', onGestureStart, { passive: false });
+    el.addEventListener('gesturechange', onGestureChange, { passive: false });
+    el.addEventListener('gestureend', onGestureEnd, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onWheelNative);
+      el.removeEventListener('gesturestart', onGestureStart);
+      el.removeEventListener('gesturechange', onGestureChange);
+      el.removeEventListener('gestureend', onGestureEnd);
+    };
+  }, [zoomAt]);
 
   const handleMouseDown = (e: React.MouseEvent) => {
     dragRef.current = {
@@ -591,7 +651,6 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
         ref={canvasRef}
         style={{ width: size.w, height: size.h }}
         className="block cursor-grab active:cursor-grabbing"
-        onWheel={handleWheel}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
@@ -603,8 +662,12 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
         onTouchEnd={handleTouchEnd}
       />
 
-      {/* Right Zoom Controls (44px touch-friendly on phone & iPad) */}
-      <div className="absolute bottom-16 right-3 z-10 flex flex-col gap-1.5">
+      {/* Zoom Controls: top-right on phone/iPad (clear of bottom sheet), shifts left on PC when right detail sheet is open */}
+      <div
+        className={`absolute top-16 right-3 lg:top-auto lg:bottom-16 z-20 flex flex-col gap-1.5 transition-[right] duration-200 ${
+          detailOpen ? 'lg:right-[430px]' : 'lg:right-3'
+        }`}
+      >
         <button
           type="button"
           onClick={() => zoomAt(1.35)}
@@ -642,7 +705,11 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
       </div>
 
       {/* Bottom Legend Bar */}
-      <div className="pointer-events-none absolute bottom-3 left-3 right-16 z-10 flex flex-wrap items-center gap-2 rounded-xl border border-slate-300/90 bg-white/92 px-3 py-1.5 text-[11px] text-slate-700 shadow-sm backdrop-blur dark:border-slate-700/80 dark:bg-slate-800/92 dark:text-slate-200">
+      <div
+        className={`pointer-events-none absolute bottom-3 left-3 right-3 z-10 flex flex-wrap items-center gap-2 rounded-xl border border-slate-300/90 bg-white/92 px-3 py-1.5 text-[11px] text-slate-700 shadow-sm backdrop-blur dark:border-slate-700/80 dark:bg-slate-800/92 dark:text-slate-200 transition-[right] duration-200 ${
+          detailOpen ? 'lg:right-[484px]' : 'lg:right-16'
+        }`}
+      >
         <span className="font-bold text-slate-900 dark:text-white">{hallMeta.fullLabel}</span>
         <span className="text-slate-500 dark:text-slate-400 truncate">{hallBooths.length} 摊 · {hallMeta.highlights}</span>
       </div>

@@ -1,4 +1,5 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Maximize2, Minus, Plus } from 'lucide-react';
 import type { CompactBooth, EntryTicketMode, HallKey, PlannedRoute } from '../types';
 import type { ResolvedTheme } from '../lib/theme';
 import {
@@ -17,6 +18,7 @@ interface CloverMapProps {
   entryMode: EntryTicketMode;
   plannedRoute: PlannedRoute;
   theme: ResolvedTheme;
+  detailOpen: boolean;
   onSelectHall: (hall: HallKey) => void;
 }
 
@@ -47,8 +49,72 @@ export const CloverMap: React.FC<CloverMapProps> = ({
   entryMode,
   plannedRoute,
   theme,
+  detailOpen,
   onSelectHall,
 }) => {
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [cam, setCam] = useState({ scale: 1, tx: 0, ty: 0 });
+  const dragRef = useRef({ active: false, moved: false, startX: 0, startY: 0, origTx: 0, origTy: 0 });
+
+  const zoomStage = useCallback((factor: number) => {
+    setCam((prev) => {
+      const nextScale = Math.max(0.85, Math.min(3.5, prev.scale * factor));
+      if (nextScale <= 1.02 && factor < 1) return { scale: 1, tx: 0, ty: 0 };
+      const ratio = nextScale / prev.scale;
+      return {
+        scale: nextScale,
+        tx: prev.tx * ratio,
+        ty: prev.ty * ratio,
+      };
+    });
+  }, []);
+
+  // Native non-passive wheel & Safari gesture handlers so trackpad pinch zooms the clover map, NOT the whole webpage
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.ctrlKey) {
+        const clamped = Math.max(-80, Math.min(80, e.deltaY));
+        zoomStage(Math.exp(-clamped * 0.012));
+      } else if (Math.abs(e.deltaX) > 0) {
+        setCam((prev) => ({ ...prev, tx: prev.tx - e.deltaX, ty: prev.ty - e.deltaY }));
+      } else {
+        const clamped = Math.max(-120, Math.min(120, e.deltaY));
+        zoomStage(Math.exp(-clamped * 0.0025));
+      }
+    };
+
+    let gestureBase = 1;
+    const onGestureStart = (e: Event) => {
+      e.preventDefault();
+      gestureBase = 1;
+    };
+    const onGestureChange = (e: Event) => {
+      e.preventDefault();
+      const ge = e as Event & { scale?: number };
+      if (typeof ge.scale === 'number' && ge.scale > 0) {
+        zoomStage(ge.scale / gestureBase);
+        gestureBase = ge.scale;
+      }
+    };
+    const onGestureEnd = (e: Event) => e.preventDefault();
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('gesturestart', onGestureStart, { passive: false });
+    el.addEventListener('gesturechange', onGestureChange, { passive: false });
+    el.addEventListener('gestureend', onGestureEnd, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('gesturestart', onGestureStart);
+      el.removeEventListener('gesturechange', onGestureChange);
+      el.removeEventListener('gestureend', onGestureEnd);
+    };
+  }, [zoomStage]);
+
   const entry = ENTRY_PRESETS[entryMode];
   const isDark = theme === 'dark';
 
@@ -152,7 +218,33 @@ export const CloverMap: React.FC<CloverMapProps> = ({
   }, [selectedBooth]);
 
   return (
-    <div className={`relative h-full w-full overflow-hidden ${palette.stageBg} select-none flex items-center justify-center transition-colors`}>
+    <div
+      ref={stageRef}
+      className={`relative h-full w-full overflow-hidden ${palette.stageBg} touch-none select-none flex items-center justify-center transition-colors cursor-grab active:cursor-grabbing`}
+      onMouseDown={(e) => {
+        dragRef.current = {
+          active: true,
+          moved: false,
+          startX: e.clientX,
+          startY: e.clientY,
+          origTx: cam.tx,
+          origTy: cam.ty,
+        };
+      }}
+      onMouseMove={(e) => {
+        if (!dragRef.current.active) return;
+        const dx = e.clientX - dragRef.current.startX;
+        const dy = e.clientY - dragRef.current.startY;
+        if (Math.hypot(dx, dy) > 4) dragRef.current.moved = true;
+        setCam((prev) => ({ ...prev, tx: dragRef.current.origTx + dx, ty: dragRef.current.origTy + dy }));
+      }}
+      onMouseUp={() => {
+        dragRef.current.active = false;
+      }}
+      onMouseLeave={() => {
+        dragRef.current.active = false;
+      }}
+    >
       <div
         className="pointer-events-none absolute inset-0"
         style={{
@@ -164,6 +256,10 @@ export const CloverMap: React.FC<CloverMapProps> = ({
       <svg
         viewBox="-650 -520 10500 10100"
         className="h-full w-full max-h-full max-w-full"
+        style={{
+          transform: `translate3d(${cam.tx}px, ${cam.ty}px, 0) scale(${cam.scale})`,
+          transformOrigin: 'center center',
+        }}
         role="img"
         aria-label="CP33 国家会展中心四叶草全馆总览地图"
       >
@@ -283,7 +379,9 @@ export const CloverMap: React.FC<CloverMapProps> = ({
           return (
             <g
               key={hall.key}
-              onClick={() => onSelectHall(hall.key)}
+              onClick={() => {
+                if (!dragRef.current.moved) onSelectHall(hall.key);
+              }}
               className="cursor-pointer transition-opacity hover:opacity-95"
             >
               <polygon
@@ -413,9 +511,41 @@ export const CloverMap: React.FC<CloverMapProps> = ({
         )}
       </svg>
 
+      {/* Zoom controls for CloverMap (unobstructed when booth sheet is open) */}
+      <div
+        className={`absolute top-4 right-3 lg:top-auto lg:bottom-14 z-20 flex flex-col gap-1.5 transition-[right] duration-200 ${
+          detailOpen ? 'lg:right-[430px]' : 'lg:right-3'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => zoomStage(1.28)}
+          className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-300 bg-white/95 text-slate-700 shadow-md hover:border-sky-500 hover:text-sky-600 dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200"
+          title="放大总图"
+        >
+          <Plus className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => zoomStage(1 / 1.28)}
+          className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-300 bg-white/95 text-slate-700 shadow-md hover:border-sky-500 hover:text-sky-600 dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200"
+          title="缩小总图"
+        >
+          <Minus className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setCam({ scale: 1, tx: 0, ty: 0 })}
+          className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-300 bg-white/95 text-slate-700 shadow-md hover:border-sky-500 hover:text-sky-600 dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200"
+          title="重置总图视角"
+        >
+          <Maximize2 className="h-4 w-4" />
+        </button>
+      </div>
+
       {/* Bottom floating tip bar */}
       <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-slate-300/90 bg-white/92 px-4 py-1.5 text-xs text-slate-700 shadow-md backdrop-blur dark:border-slate-700/80 dark:bg-slate-800/90 dark:text-slate-200 whitespace-nowrap max-w-[92%] truncate">
-        点击任意展馆进入 <span className="font-bold text-sky-700 dark:text-sky-300">高清矢量摊位精图</span> · 东侧直通虹桥枢纽商圈
+        点击任意展馆进入 <span className="font-bold text-sky-700 dark:text-sky-300">高清矢量摊位精图</span> · 支持触控板双指缩放/平移
       </div>
     </div>
   );

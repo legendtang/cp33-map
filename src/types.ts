@@ -103,6 +103,22 @@ export interface LiveWork {
   cppUrl: string;
 }
 
+export interface WorkDetail {
+  id: number;
+  name: string;
+  type: string;
+  theme: string;
+  intro: string;
+  tags: string[];
+  cover: string;
+  images: string[];
+  extras: Array<{ name: string; value: string }>;
+  authors: string[];
+  hotCount: number;
+  sellStatus: number | null;
+  cppUrl: string;
+}
+
 export interface RouteStop {
   id: string;
   boothCode: string;
