@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ChevronDown,
@@ -112,6 +112,12 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
   const [loading, setLoading] = useState(Boolean(work && !detailCache.has(work.id) && work.id > 0));
   const [imgIdx, setImgIdx] = useState(0);
   const [zoomed, setZoomed] = useState(false);
+  const touchSwipeRef = useRef<{ x: number; y: number; t: number; swiped: boolean }>({
+    x: 0,
+    y: 0,
+    t: 0,
+    swiped: false,
+  });
 
   const hasMultipleWorks = worksList.length > 1 && Boolean(onSelectWorkIndex);
   const hasPrevWork = hasMultipleWorks && currentWorkIndex > 0;
@@ -416,13 +422,50 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
           </div>
         ) : (
           <div className="flex flex-1 min-h-0 flex-col md:flex-row overflow-y-auto md:overflow-hidden">
-            {/* Left: High-res Image Gallery */}
+            {/* Left: High-res Image Gallery (with Touch Swipe Left/Right & Double-Tap Zoom!) */}
             <div className="relative flex flex-col md:flex-1 bg-slate-100 dark:bg-slate-950 min-h-[280px] md:min-h-0">
               <div
                 className={`relative flex-1 flex items-center justify-center overflow-auto p-3 ${
                   zoomed ? 'cursor-zoom-out items-start justify-start' : 'cursor-zoom-in'
                 }`}
-                onClick={() => activeImg && setZoomed((z) => !z)}
+                onClick={() => {
+                  if (touchSwipeRef.current.swiped) {
+                    touchSwipeRef.current.swiped = false;
+                    return;
+                  }
+                  if (activeImg) setZoomed((z) => !z);
+                }}
+                onTouchStart={(e) => {
+                  if (e.touches.length !== 1) return;
+                  touchSwipeRef.current.x = e.touches[0].clientX;
+                  touchSwipeRef.current.y = e.touches[0].clientY;
+                  touchSwipeRef.current.t = Date.now();
+                  touchSwipeRef.current.swiped = false;
+                }}
+                onTouchEnd={(e) => {
+                  if (e.changedTouches.length !== 1 || zoomed) return;
+                  const dx = e.changedTouches[0].clientX - touchSwipeRef.current.x;
+                  const dy = e.changedTouches[0].clientY - touchSwipeRef.current.y;
+                  const dt = Date.now() - touchSwipeRef.current.t;
+
+                  // Horizontal swipe on mobile/iPad: swipe left -> next image/work/booth; swipe right -> prev
+                  if (dt < 550 && Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+                    touchSwipeRef.current.swiped = true;
+                    if (dx < 0) {
+                      if (images.length > 1 && imgIdx < images.length - 1) {
+                        setImgIdx((i) => i + 1);
+                      } else {
+                        goNextWork();
+                      }
+                    } else {
+                      if (images.length > 1 && imgIdx > 0) {
+                        setImgIdx((i) => i - 1);
+                      } else {
+                        goPrevWork();
+                      }
+                    }
+                  }
+                }}
               >
                 {activeImg ? (
                   <img
@@ -643,7 +686,47 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
           </div>
         )}
 
-        {/* Bottom Shortcut Hint Bar */}
+        {/* Mobile Bottom Thumb Action Bar (big 44px touch targets + swipe tip) */}
+        <div className="flex sm:hidden items-center justify-between gap-1.5 border-t border-slate-200 bg-white px-2.5 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] dark:border-slate-800 dark:bg-slate-900 shrink-0">
+          <button
+            type="button"
+            disabled={!hasPrevBooth}
+            onClick={onPrevBooth}
+            className="flex h-10 flex-1 items-center justify-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-bold text-emerald-800 disabled:opacity-30 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-300"
+          >
+            <SkipBack className="h-3.5 w-3.5" />
+            上摊
+          </button>
+          <button
+            type="button"
+            disabled={!hasPrevWork}
+            onClick={() => onSelectWorkIndex && onSelectWorkIndex(currentWorkIndex - 1)}
+            className="flex h-10 flex-1 items-center justify-center gap-0.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800 disabled:opacity-30 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            上刊
+          </button>
+          <button
+            type="button"
+            disabled={!hasNextWork}
+            onClick={() => onSelectWorkIndex && onSelectWorkIndex(currentWorkIndex + 1)}
+            className="flex h-10 flex-1 items-center justify-center gap-0.5 rounded-xl bg-sky-600 text-xs font-bold text-white disabled:opacity-30 dark:bg-sky-500 dark:text-slate-950"
+          >
+            下刊
+            <ChevronRight className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            disabled={!hasNextBooth}
+            onClick={onNextBooth}
+            className="flex h-10 flex-1 items-center justify-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-bold text-emerald-800 disabled:opacity-30 dark:border-emerald-500/40 dark:bg-emerald-950/40 dark:text-emerald-300"
+          >
+            下摊
+            <SkipForward className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {/* Desktop Bottom Shortcut Hint Bar */}
         <div className="hidden sm:flex items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 py-1.5 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-400 shrink-0">
           <div className="flex flex-wrap items-center gap-3">
             <span><kbd className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-700 dark:text-slate-100">←/→</kbd> 试阅图（末页自动翻下刊）</span>

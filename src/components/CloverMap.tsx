@@ -10,6 +10,7 @@ import {
   hallToGlobal,
   PLAZA_RADIUS,
 } from '../lib/venue';
+import { findDirectionalHall } from '../lib/spatialNav';
 
 interface CloverMapProps {
   booths: CompactBooth[];
@@ -56,6 +57,7 @@ export const CloverMap: React.FC<CloverMapProps> = ({
 }) => {
   const stageRef = useRef<HTMLDivElement>(null);
   const [cam, setCam] = useState({ scale: 1, tx: 0, ty: 0 });
+  const [focusedHall, setFocusedHall] = useState<HallKey | null>(null);
   const dragRef = useRef({ active: false, moved: false, startX: 0, startY: 0, origTx: 0, origTy: 0 });
 
   const zoomStage = useCallback((factor: number) => {
@@ -117,7 +119,7 @@ export const CloverMap: React.FC<CloverMapProps> = ({
     };
   }, [zoomStage]);
 
-  // Keyboard pan/zoom for overview clover map
+  // Keyboard spatial hall focus (Arrow keys + Enter) and WASD / Shift+Arrow camera pan
   useEffect(() => {
     if (!keyboardEnabled) return;
     const onKey = (e: KeyboardEvent) => {
@@ -125,6 +127,32 @@ export const CloverMap: React.FC<CloverMapProps> = ({
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      // Arrow keys without Shift = step focus across the 7 exhibition halls spatially!
+      if (!e.shiftKey) {
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          const dir =
+            e.key === 'ArrowUp'
+              ? 'up'
+              : e.key === 'ArrowDown'
+              ? 'down'
+              : e.key === 'ArrowLeft'
+              ? 'left'
+              : 'right';
+          setFocusedHall((prev) => {
+            if (!prev) return selectedBooth?.h || '壹';
+            return findDirectionalHall(prev, dir);
+          });
+          return;
+        }
+        if (e.key === 'Enter' && focusedHall && !detailOpen) {
+          e.preventDefault();
+          onSelectHall(focusedHall);
+          return;
+        }
+      }
+
       const step = e.shiftKey ? 180 : 90;
       switch (e.key) {
         case 'ArrowUp':
@@ -169,7 +197,7 @@ export const CloverMap: React.FC<CloverMapProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [keyboardEnabled, zoomStage]);
+  }, [keyboardEnabled, zoomStage, focusedHall, selectedBooth?.h, detailOpen, onSelectHall]);
 
   const entry = ENTRY_PRESETS[entryMode];
   const isDark = theme === 'dark';
@@ -431,6 +459,7 @@ export const CloverMap: React.FC<CloverMapProps> = ({
             .join(' ');
           const matchCnt = hallMatchCount[hall.key] || 0;
           const inRoute = plannedRoute.hallSequence.includes(hall.key);
+          const isFocused = focusedHall === hall.key;
 
           return (
             <g
@@ -443,9 +472,9 @@ export const CloverMap: React.FC<CloverMapProps> = ({
               <polygon
                 points={pts}
                 fill={hs.fill}
-                stroke={matchCnt > 0 ? '#d97706' : inRoute ? '#10b981' : hs.stroke}
-                strokeWidth={matchCnt > 0 ? 54 : inRoute ? 44 : 28}
-                fillOpacity={highlightBoothCodes.size > 0 && matchCnt === 0 ? (isDark ? 0.32 : 0.45) : 0.96}
+                stroke={isFocused ? '#e11d48' : matchCnt > 0 ? '#d97706' : inRoute ? '#10b981' : hs.stroke}
+                strokeWidth={isFocused ? 76 : matchCnt > 0 ? 54 : inRoute ? 44 : 28}
+                fillOpacity={highlightBoothCodes.size > 0 && matchCnt === 0 && !isFocused ? (isDark ? 0.32 : 0.45) : 0.96}
               />
 
               <g transform={`translate(${hall.center.x}, ${hall.center.y})`}>
@@ -470,6 +499,14 @@ export const CloverMap: React.FC<CloverMapProps> = ({
                     <rect x="-470" y="-170" width="940" height="295" rx="148" fill={palette.badgeBg} />
                     <text x="0" y="25" textAnchor="middle" fill={palette.badgeText} fontSize="195" fontWeight="900">
                       命中 {matchCnt} 摊
+                    </text>
+                  </g>
+                )}
+                {isFocused && (
+                  <g transform="translate(0, 620)">
+                    <rect x="-560" y="-130" width="1120" height="230" rx="115" fill="#e11d48" />
+                    <text x="0" y="30" textAnchor="middle" fill="#ffffff" fontSize="165" fontWeight="900">
+                      按 Enter 进 {hall.shortLabel}
                     </text>
                   </g>
                 )}
@@ -601,7 +638,7 @@ export const CloverMap: React.FC<CloverMapProps> = ({
 
       {/* Bottom floating tip bar */}
       <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-slate-300/90 bg-white/92 px-4 py-1.5 text-xs text-slate-700 shadow-md backdrop-blur dark:border-slate-700/80 dark:bg-slate-800/90 dark:text-slate-200 whitespace-nowrap max-w-[92%] truncate">
-        点击任意展馆进入 <span className="font-bold text-sky-700 dark:text-sky-300">高清矢量摊位精图</span> · 方向键/WASD平移 · +/- 缩放 · 0 归位
+        <span className="font-bold text-sky-700 dark:text-sky-300">↑↓←→</span> 选馆 · <span className="font-bold text-rose-600 dark:text-rose-400">Enter</span> 进精图 · WASD 平移 · +/- 缩放
       </div>
     </div>
   );
