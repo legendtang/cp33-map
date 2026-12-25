@@ -19,6 +19,7 @@ interface CloverMapProps {
   plannedRoute: PlannedRoute;
   theme: ResolvedTheme;
   detailOpen: boolean;
+  keyboardEnabled: boolean;
   onSelectHall: (hall: HallKey) => void;
 }
 
@@ -50,6 +51,7 @@ export const CloverMap: React.FC<CloverMapProps> = ({
   plannedRoute,
   theme,
   detailOpen,
+  keyboardEnabled,
   onSelectHall,
 }) => {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -114,6 +116,60 @@ export const CloverMap: React.FC<CloverMapProps> = ({
       el.removeEventListener('gestureend', onGestureEnd);
     };
   }, [zoomStage]);
+
+  // Keyboard pan/zoom for overview clover map
+  useEffect(() => {
+    if (!keyboardEnabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const step = e.shiftKey ? 180 : 90;
+      switch (e.key) {
+        case 'ArrowUp':
+        case 'w':
+        case 'W':
+          e.preventDefault();
+          setCam((p) => ({ ...p, ty: p.ty + step }));
+          break;
+        case 'ArrowDown':
+        case 's':
+        case 'S':
+          e.preventDefault();
+          setCam((p) => ({ ...p, ty: p.ty - step }));
+          break;
+        case 'ArrowLeft':
+        case 'a':
+        case 'A':
+          e.preventDefault();
+          setCam((p) => ({ ...p, tx: p.tx + step }));
+          break;
+        case 'ArrowRight':
+        case 'd':
+        case 'D':
+          e.preventDefault();
+          setCam((p) => ({ ...p, tx: p.tx - step }));
+          break;
+        case '+':
+        case '=':
+          e.preventDefault();
+          zoomStage(1.25);
+          break;
+        case '-':
+        case '_':
+          e.preventDefault();
+          zoomStage(1 / 1.25);
+          break;
+        case '0':
+          e.preventDefault();
+          setCam({ scale: 1, tx: 0, ty: 0 });
+          break;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [keyboardEnabled, zoomStage]);
 
   const entry = ENTRY_PRESETS[entryMode];
   const isDark = theme === 'dark';
@@ -545,7 +601,7 @@ export const CloverMap: React.FC<CloverMapProps> = ({
 
       {/* Bottom floating tip bar */}
       <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-slate-300/90 bg-white/92 px-4 py-1.5 text-xs text-slate-700 shadow-md backdrop-blur dark:border-slate-700/80 dark:bg-slate-800/90 dark:text-slate-200 whitespace-nowrap max-w-[92%] truncate">
-        点击任意展馆进入 <span className="font-bold text-sky-700 dark:text-sky-300">高清矢量摊位精图</span> · 支持触控板双指缩放/平移
+        点击任意展馆进入 <span className="font-bold text-sky-700 dark:text-sky-300">高清矢量摊位精图</span> · 方向键/WASD平移 · +/- 缩放 · 0 归位
       </div>
     </div>
   );

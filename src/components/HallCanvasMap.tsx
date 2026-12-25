@@ -16,6 +16,7 @@ interface HallCanvasMapProps {
   focusRequest: { boothCode: string; seq: number } | null;
   theme: ResolvedTheme;
   detailOpen: boolean;
+  keyboardEnabled: boolean;
   onSelectBooth: (booth: CompactBooth) => void;
   onBackToOverview: () => void;
   onSwitchHall: (hall: HallKey) => void;
@@ -39,6 +40,7 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
   focusRequest,
   theme,
   detailOpen,
+  keyboardEnabled,
   onSelectBooth,
   onBackToOverview,
   onSwitchHall,
@@ -500,6 +502,60 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
     };
   }, [zoomAt]);
 
+  // Keyboard navigation for single-hall map: Arrow keys / WASD pan, +/- zoom, 0 fit view
+  useEffect(() => {
+    if (!keyboardEnabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const step = e.shiftKey ? 220 : 110;
+      switch (e.key) {
+        case 'ArrowUp':
+        case 'w':
+        case 'W':
+          e.preventDefault();
+          setView((p) => ({ ...p, offsetY: p.offsetY + step }));
+          break;
+        case 'ArrowDown':
+        case 's':
+        case 'S':
+          e.preventDefault();
+          setView((p) => ({ ...p, offsetY: p.offsetY - step }));
+          break;
+        case 'ArrowLeft':
+        case 'a':
+        case 'A':
+          e.preventDefault();
+          setView((p) => ({ ...p, offsetX: p.offsetX + step }));
+          break;
+        case 'ArrowRight':
+        case 'd':
+        case 'D':
+          e.preventDefault();
+          setView((p) => ({ ...p, offsetX: p.offsetX - step }));
+          break;
+        case '+':
+        case '=':
+          e.preventDefault();
+          zoomAt(1.25);
+          break;
+        case '-':
+        case '_':
+          e.preventDefault();
+          zoomAt(1 / 1.25);
+          break;
+        case '0':
+          e.preventDefault();
+          fitView();
+          break;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [keyboardEnabled, zoomAt, fitView]);
+
   const handleMouseDown = (e: React.MouseEvent) => {
     dragRef.current = {
       active: true,
@@ -712,6 +768,9 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
       >
         <span className="font-bold text-slate-900 dark:text-white">{hallMeta.fullLabel}</span>
         <span className="text-slate-500 dark:text-slate-400 truncate">{hallBooths.length} 摊 · {hallMeta.highlights}</span>
+        <span className="ml-auto hidden xl:inline text-[10px] text-slate-400 shrink-0">
+          ↑↓←→/WASD 平移 · +/- 缩放 · 0 归位 · [/] 切摊 · Enter 预览
+        </span>
       </div>
     </div>
   );

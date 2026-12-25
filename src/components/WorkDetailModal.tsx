@@ -1,13 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   ExternalLink,
   Flame,
   Loader2,
   Maximize2,
   Minimize2,
+  SkipBack,
+  SkipForward,
   Tag,
   User,
   X,
@@ -15,8 +19,20 @@ import {
 import type { LiveWork, WorkDetail } from '../types';
 
 interface WorkDetailModalProps {
-  work: LiveWork;
+  /** Current work to preview (null when switching to a booth that is loading or has 0 works) */
+  work: LiveWork | null;
+  /** Optional list of works in the current booth/batch for rapid prev/next switching */
+  worksList?: LiveWork[];
+  currentWorkIndex?: number;
+  onSelectWorkIndex?: (index: number) => void;
+  /** Optional booth-level navigation so finishing one booth jumps straight to the next booth */
   boothLabel?: string;
+  boothPositionLabel?: string;
+  boothLoading?: boolean;
+  hasPrevBooth?: boolean;
+  hasNextBooth?: boolean;
+  onPrevBooth?: () => void;
+  onNextBooth?: () => void;
   onClose: () => void;
 }
 
@@ -78,15 +94,37 @@ function parseRawDetail(r: any, fallback: LiveWork): WorkDetail {
   };
 }
 
-export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({ work, boothLabel, onClose }) => {
-  const [detail, setDetail] = useState<WorkDetail | null>(() => detailCache.get(work.id) || null);
-  const [loading, setLoading] = useState(!detailCache.has(work.id) && work.id > 0);
+export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
+  work,
+  worksList = [],
+  currentWorkIndex = 0,
+  onSelectWorkIndex,
+  boothLabel,
+  boothPositionLabel,
+  boothLoading = false,
+  hasPrevBooth = false,
+  hasNextBooth = false,
+  onPrevBooth,
+  onNextBooth,
+  onClose,
+}) => {
+  const [detail, setDetail] = useState<WorkDetail | null>(() => (work ? detailCache.get(work.id) || null : null));
+  const [loading, setLoading] = useState(Boolean(work && !detailCache.has(work.id) && work.id > 0));
   const [imgIdx, setImgIdx] = useState(0);
   const [zoomed, setZoomed] = useState(false);
+
+  const hasMultipleWorks = worksList.length > 1 && Boolean(onSelectWorkIndex);
+  const hasPrevWork = hasMultipleWorks && currentWorkIndex > 0;
+  const hasNextWork = hasMultipleWorks && currentWorkIndex < worksList.length - 1;
 
   useEffect(() => {
     setImgIdx(0);
     setZoomed(false);
+    if (!work) {
+      setDetail(null);
+      setLoading(false);
+      return;
+    }
     if (!work.id || detailCache.has(work.id)) {
       setDetail(detailCache.get(work.id) || null);
       setLoading(false);
@@ -94,6 +132,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({ work, boothLab
     }
 
     let cancelled = false;
+    setDetail(null);
     setLoading(true);
     fetch(`/api/work-detail?id=${encodeURIComponent(String(work.id))}`)
       .then((r) => r.json())
@@ -118,68 +157,212 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({ work, boothLab
     };
   }, [work]);
 
-  const images = detail?.images?.length ? detail.images : work.cover ? [work.cover] : [];
+  const images = detail?.images?.length ? detail.images : work?.cover ? [work.cover] : [];
   const activeImg = images[imgIdx] || images[0] || '';
-  const intro = detail?.intro || work.intro;
-  const authors = detail?.authors?.length ? detail.authors : work.authors;
-  const tags = detail?.tags?.length ? detail.tags : work.tags;
+  const intro = detail?.intro || work?.intro || '';
+  const authors = detail?.authors?.length ? detail.authors : work?.authors || [];
+  const tags = detail?.tags?.length ? detail.tags : work?.tags || [];
   const extras = detail?.extras || [];
-  const sellStatus = detail?.sellStatus ?? work.saleStatus;
+  const sellStatus = detail?.sellStatus ?? work?.saleStatus ?? null;
   const statusBadge = sellStatus !== null && sellStatus !== undefined ? SELL_STATUS_LABEL[sellStatus] : null;
 
-  // Keyboard navigation inside lightbox (Escape closes modal without leaking, Left/Right switches images)
+  const goPrevWork = () => {
+    if (hasPrevWork && onSelectWorkIndex) {
+      onSelectWorkIndex(currentWorkIndex - 1);
+    } else if (hasPrevBooth && onPrevBooth) {
+      onPrevBooth();
+    }
+  };
+
+  const goNextWork = () => {
+    if (hasNextWork && onSelectWorkIndex) {
+      onSelectWorkIndex(currentWorkIndex + 1);
+    } else if (hasNextBooth && onNextBooth) {
+      onNextBooth();
+    }
+  };
+
+  // Full power-user keyboard navigation inside lightbox:
+  // Left/Right (A/D): switch sample pages; at edge, auto-advance to prev/next work (or next booth!)
+  // Up/Down (W/S/K/J): switch prev/next work in current booth (at edge, jumps to prev/next booth!)
+  // [ / ] (P / N): jump directly to prev/next booth
+  // Enter / Z: toggle 100% original size zoom
+  // Esc: exit zoom or close modal
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const k = e.key;
+
+      if (k === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         if (zoomed) setZoomed(false);
         else onClose();
-      } else if (e.key === 'ArrowLeft' && images.length > 1) {
-        setImgIdx((i) => (i - 1 + images.length) % images.length);
-        setZoomed(false);
-      } else if (e.key === 'ArrowRight' && images.length > 1) {
-        setImgIdx((i) => (i + 1) % images.length);
-        setZoomed(false);
+        return;
+      }
+
+      if (k === 'Enter' || k === 'z' || k === 'Z') {
+        if (activeImg) {
+          e.preventDefault();
+          e.stopPropagation();
+          setZoomed((z) => !z);
+        }
+        return;
+      }
+
+      if (k === '[' || k === 'p' || k === 'P') {
+        if (hasPrevBooth && onPrevBooth) {
+          e.preventDefault();
+          e.stopPropagation();
+          onPrevBooth();
+        }
+        return;
+      }
+
+      if (k === ']' || k === 'n' || k === 'N') {
+        if (hasNextBooth && onNextBooth) {
+          e.preventDefault();
+          e.stopPropagation();
+          onNextBooth();
+        }
+        return;
+      }
+
+      if (k === 'ArrowUp' || k === 'w' || k === 'W' || k === 'k' || k === 'K') {
+        e.preventDefault();
+        e.stopPropagation();
+        goPrevWork();
+        return;
+      }
+
+      if (k === 'ArrowDown' || k === 's' || k === 'S' || k === 'j' || k === 'J' || k === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        goNextWork();
+        return;
+      }
+
+      if (k === 'ArrowLeft' || k === 'a' || k === 'A') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (images.length > 1 && imgIdx > 0) {
+          setImgIdx((i) => i - 1);
+          setZoomed(false);
+        } else {
+          goPrevWork();
+        }
+        return;
+      }
+
+      if (k === 'ArrowRight' || k === 'd' || k === 'D') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (images.length > 1 && imgIdx < images.length - 1) {
+          setImgIdx((i) => i + 1);
+          setZoomed(false);
+        } else {
+          goNextWork();
+        }
       }
     };
+
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [images.length, zoomed, onClose]);
+  });
 
   return createPortal(
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 p-2 sm:p-4 md:p-6 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label={`刊物预览：${work.name}`}
+      aria-label={`刊物预览：${work?.name || boothLabel || '刊物'}`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="flex h-[92dvh] md:h-[88dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-        {/* Top bar */}
-        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800 shrink-0">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white truncate">
-                {detail?.name || work.name}
-              </h2>
-              {boothLabel && (
-                <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-bold text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
-                  {boothLabel}
-                </span>
-              )}
-            </div>
+        {/* Top bar: Title + Booth Switcher + Work Switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800 shrink-0">
+          <div className="min-w-0 flex items-center gap-2 flex-wrap">
+            {boothLabel && (
+              <span className="rounded-md bg-rose-100 px-2 py-0.5 text-xs font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                {boothLabel}
+              </span>
+            )}
+            {boothPositionLabel && (
+              <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                {boothPositionLabel}
+              </span>
+            )}
+            <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white truncate max-w-[42vw]">
+              {boothLoading ? '正在加载下一摊刊物…' : detail?.name || work?.name || '该摊位暂无公开刊物'}
+            </h2>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {work.cppUrl && (
+
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+            {/* Rapid Work Prev / Next */}
+            {worksList.length > 0 && onSelectWorkIndex && (
+              <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 overflow-hidden dark:border-slate-700 dark:bg-slate-800">
+                <button
+                  type="button"
+                  disabled={!hasPrevWork}
+                  onClick={() => onSelectWorkIndex(currentWorkIndex - 1)}
+                  className="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-sky-100 hover:text-sky-800 disabled:opacity-35 dark:text-slate-200 dark:hover:bg-slate-700"
+                  title="上一件刊物 (↑)"
+                >
+                  <ChevronUp className="h-3.5 w-3.5" />
+                  上刊
+                </button>
+                <span className="border-x border-slate-200 px-2 py-1 text-[11px] font-mono font-bold text-sky-700 dark:border-slate-700 dark:text-sky-300">
+                  {currentWorkIndex + 1}/{worksList.length}
+                </span>
+                <button
+                  type="button"
+                  disabled={!hasNextWork}
+                  onClick={() => onSelectWorkIndex(currentWorkIndex + 1)}
+                  className="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-sky-100 hover:text-sky-800 disabled:opacity-35 dark:text-slate-200 dark:hover:bg-slate-700"
+                  title="下一件刊物 (↓)"
+                >
+                  下刊
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Rapid Booth Prev / Next */}
+            {(onPrevBooth || onNextBooth) && (
+              <div className="inline-flex items-center rounded-lg border border-emerald-300 bg-emerald-50 overflow-hidden dark:border-emerald-500/40 dark:bg-emerald-950/40">
+                <button
+                  type="button"
+                  disabled={!hasPrevBooth}
+                  onClick={onPrevBooth}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-35 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+                  title="跳到上一个摊位 ( [ )"
+                >
+                  <SkipBack className="h-3.5 w-3.5" />
+                  上一摊
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasNextBooth}
+                  onClick={onNextBooth}
+                  className="inline-flex items-center gap-1 border-l border-emerald-300 px-2 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-35 dark:border-emerald-500/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+                  title="跳到下一个摊位 ( ] )"
+                >
+                  下一摊
+                  <SkipForward className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {work?.cppUrl && (
               <a
                 href={work.cppUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
               >
-                去 CPP 原站
+                CPP原站
                 <ExternalLink className="h-3 w-3" />
               </a>
             )}
@@ -194,197 +377,290 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({ work, boothLab
           </div>
         </div>
 
-        {/* Main split body: Left high-res image viewer, Right full specs & intro */}
-        <div className="flex flex-1 min-h-0 flex-col md:flex-row overflow-y-auto md:overflow-hidden">
-          {/* Left: High-res Image Gallery */}
-          <div className="relative flex flex-col md:flex-1 bg-slate-100 dark:bg-slate-950 min-h-[280px] md:min-h-0">
-            <div
-              className={`relative flex-1 flex items-center justify-center overflow-auto p-3 ${
-                zoomed ? 'cursor-zoom-out items-start justify-start' : 'cursor-zoom-in'
-              }`}
-              onClick={() => activeImg && setZoomed((z) => !z)}
-            >
-              {activeImg ? (
-                <img
-                  src={activeImg}
-                  alt={`${work.name} 预览图 ${imgIdx + 1}`}
-                  className={
-                    zoomed
-                      ? 'max-w-none w-auto h-auto rounded-lg shadow-lg'
-                      : 'max-h-[50dvh] md:max-h-[74dvh] max-w-full object-contain rounded-lg shadow-md'
-                  }
-                />
-              ) : (
-                <div className="text-xs text-slate-400">暂无公开封面或试阅大图</div>
-              )}
-
-              {/* Prev / Next arrows */}
-              {images.length > 1 && !zoomed && (
-                <>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setImgIdx((i) => (i - 1 + images.length) % images.length);
-                    }}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full bg-slate-900/75 text-white shadow hover:bg-slate-900"
-                    aria-label="上一张预览图"
-                  >
-                    <ChevronLeft className="h-5 w-5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setImgIdx((i) => (i + 1) % images.length);
-                    }}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full bg-slate-900/75 text-white shadow hover:bg-slate-900"
-                    aria-label="下一张预览图"
-                  >
-                    <ChevronRight className="h-5 w-5" />
-                  </button>
-                </>
-              )}
-
-              {/* Top-right zoom & counter pill */}
-              {activeImg && (
-                <div className="absolute right-3 top-3 flex items-center gap-1.5">
-                  {images.length > 1 && (
-                    <span className="rounded-full bg-slate-900/75 px-2.5 py-1 text-[11px] font-bold text-white">
-                      {imgIdx + 1} / {images.length}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setZoomed((z) => !z);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-full bg-slate-900/75 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-900"
-                  >
-                    {zoomed ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                    {zoomed ? '适配窗口' : '看原尺寸'}
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Thumbnail Strip */}
-            {images.length > 1 && (
-              <div className="flex items-center gap-2 overflow-x-auto border-t border-slate-200 bg-white/90 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/90 shrink-0">
-                {images.map((u, idx) => (
-                  <button
-                    key={u}
-                    type="button"
-                    onClick={() => {
-                      setImgIdx(idx);
-                      setZoomed(false);
-                    }}
-                    className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border-2 transition ${
-                      idx === imgIdx
-                        ? 'border-sky-500 ring-2 ring-sky-400/40'
-                        : 'border-transparent opacity-65 hover:opacity-100'
-                    }`}
-                  >
-                    <img src={u} alt={`缩略图 ${idx + 1}`} loading="lazy" className="h-full w-full object-cover" />
-                    <span className="absolute bottom-0.5 right-0.5 rounded bg-slate-900/75 px-1 text-[9px] font-bold text-white">
-                      {idx === 0 ? '封' : idx}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
+        {/* Main Split Body */}
+        {boothLoading ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300">
+            <Loader2 className="h-8 w-8 animate-spin text-sky-500" />
+            <div className="text-sm font-semibold">正在拉取 {boothLabel || '该摊位'} 的刊物列表…</div>
           </div>
-
-          {/* Right: Complete Info & Intro */}
-          <div className="w-full md:w-[360px] shrink-0 border-t md:border-t-0 md:border-l border-slate-200 bg-white p-4 space-y-3 md:overflow-y-auto dark:border-slate-800 dark:bg-slate-900">
-            {/* Badges */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(detail?.type || work.type) && (
-                <span className="rounded-md bg-indigo-100 px-2 py-0.5 text-xs font-bold text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-300">
-                  {detail?.type || work.type}
-                </span>
+        ) : !work ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-4 bg-slate-50 dark:bg-slate-950 p-6 text-center">
+            <div className="text-base font-bold text-slate-800 dark:text-slate-100">
+              {boothLabel || '该摊位'} 在 CPP 暂未公开登记刊物
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md">
+              可能是企业展台、纯现场摊宣或寄售摊。按 <kbd className="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-slate-800 dark:bg-slate-700 dark:text-slate-100">]</kbd> 或点击下方按钮直接跳到下一摊继续看！
+            </p>
+            <div className="flex items-center gap-2">
+              {hasPrevBooth && onPrevBooth && (
+                <button
+                  type="button"
+                  onClick={onPrevBooth}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  <SkipBack className="h-4 w-4" />
+                  上一摊
+                </button>
               )}
-              {(detail?.theme || work.theme) && (
-                <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
-                  原作：{detail?.theme || work.theme}
-                </span>
-              )}
-              {statusBadge && (
-                <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${statusBadge.cls}`}>
-                  {statusBadge.text}
-                </span>
-              )}
-              {detail && detail.hotCount > 0 && (
-                <span className="inline-flex items-center gap-0.5 rounded-md bg-orange-100 px-2 py-0.5 text-xs font-bold text-orange-800 dark:bg-orange-500/20 dark:text-orange-300">
-                  <Flame className="h-3 w-3" />
-                  热度 {detail.hotCount}
-                </span>
+              {hasNextBooth && onNextBooth && (
+                <button
+                  type="button"
+                  onClick={onNextBooth}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-700 dark:bg-sky-500 dark:text-slate-950"
+                >
+                  继续看下一摊
+                  <SkipForward className="h-4 w-4" />
+                </button>
               )}
             </div>
+          </div>
+        ) : (
+          <div className="flex flex-1 min-h-0 flex-col md:flex-row overflow-y-auto md:overflow-hidden">
+            {/* Left: High-res Image Gallery */}
+            <div className="relative flex flex-col md:flex-1 bg-slate-100 dark:bg-slate-950 min-h-[280px] md:min-h-0">
+              <div
+                className={`relative flex-1 flex items-center justify-center overflow-auto p-3 ${
+                  zoomed ? 'cursor-zoom-out items-start justify-start' : 'cursor-zoom-in'
+                }`}
+                onClick={() => activeImg && setZoomed((z) => !z)}
+              >
+                {activeImg ? (
+                  <img
+                    src={activeImg}
+                    alt={`${work.name} 预览图 ${imgIdx + 1}`}
+                    className={
+                      zoomed
+                        ? 'max-w-none w-auto h-auto rounded-lg shadow-lg'
+                        : 'max-h-[50dvh] md:max-h-[72dvh] max-w-full object-contain rounded-lg shadow-md'
+                    }
+                  />
+                ) : (
+                  <div className="text-xs text-slate-400">暂无公开封面或试阅大图</div>
+                )}
 
-            {loading && (
-              <div className="flex items-center gap-2 rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-700 dark:bg-sky-950/40 dark:text-sky-300">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                正在加载高清试阅图与规格（尺寸/页数/价格）…
-              </div>
-            )}
-
-            {/* Specs Grid (尺寸 / 页数 / 价格 / 备注) */}
-            {extras.length > 0 && (
-              <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/60">
-                {extras.map((ex, i) => (
-                  <div key={`${ex.name}-${i}`} className="min-w-0">
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">{ex.name}</div>
-                    <div className="font-bold text-slate-900 dark:text-white break-words">
-                      {ex.name === '价格' && ex.value === '0' ? '免费 / 无料' : ex.value}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Authors */}
-            {authors.length > 0 && (
-              <div className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300">
-                <User className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                <span className="font-semibold">作者/参与：</span>
-                <span className="truncate">{authors.join('、')}</span>
-              </div>
-            )}
-
-            {/* Full Untruncated Intro */}
-            <div className="space-y-1">
-              <div className="text-xs font-bold text-slate-900 dark:text-slate-100">刊物 / 制品介绍</div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-200">
-                {intro || '摊主未在 CPP 填写文字简介，可点击左侧大图放大查看封面与试阅图。'}
-              </div>
-            </div>
-
-            {/* Tags */}
-            {tags.length > 0 && (
-              <div className="space-y-1">
-                <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                  <Tag className="h-3 w-3" />
-                  标签
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {tags.map((t) => (
-                    <span
-                      key={t}
-                      className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                {/* Prev / Next Image or Work Arrows */}
+                {!zoomed && (images.length > 1 || hasPrevWork || hasNextWork || hasPrevBooth || hasNextBooth) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (images.length > 1 && imgIdx > 0) {
+                          setImgIdx((i) => i - 1);
+                        } else {
+                          goPrevWork();
+                        }
+                      }}
+                      disabled={!(images.length > 1 && imgIdx > 0) && !hasPrevWork && !hasPrevBooth}
+                      className="absolute left-3 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-full bg-slate-900/75 text-white shadow hover:bg-slate-900 disabled:opacity-25"
+                      title={imgIdx > 0 ? '上一张试阅图 (←)' : hasPrevWork ? '上一件刊物 (←)' : '上一个摊位 (←)'}
+                      aria-label="上一张或上一件"
                     >
-                      #{t}
-                    </span>
+                      <ChevronLeft className="h-5 w-5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (images.length > 1 && imgIdx < images.length - 1) {
+                          setImgIdx((i) => i + 1);
+                        } else {
+                          goNextWork();
+                        }
+                      }}
+                      disabled={!(images.length > 1 && imgIdx < images.length - 1) && !hasNextWork && !hasNextBooth}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-full bg-slate-900/75 text-white shadow hover:bg-slate-900 disabled:opacity-25"
+                      title={
+                        imgIdx < images.length - 1
+                          ? '下一张试阅图 (→)'
+                          : hasNextWork
+                          ? '下一件刊物 (→)'
+                          : '下一个摊位 (→)'
+                      }
+                      aria-label="下一张或下一件"
+                    >
+                      <ChevronRight className="h-5 w-5" />
+                    </button>
+                  </>
+                )}
+
+                {/* Top-right zoom & counter pill */}
+                {activeImg && (
+                  <div className="absolute right-3 top-3 flex items-center gap-1.5">
+                    {images.length > 1 && (
+                      <span className="rounded-full bg-slate-900/75 px-2.5 py-1 text-[11px] font-bold text-white">
+                        图 {imgIdx + 1}/{images.length}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setZoomed((z) => !z);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full bg-slate-900/75 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-900"
+                    >
+                      {zoomed ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                      {zoomed ? '适配 (Enter)' : '原尺寸 (Enter)'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Thumbnail Strip */}
+              {images.length > 1 && (
+                <div className="flex items-center gap-2 overflow-x-auto border-t border-slate-200 bg-white/90 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/90 shrink-0">
+                  {images.map((u, idx) => (
+                    <button
+                      key={u}
+                      type="button"
+                      onClick={() => {
+                        setImgIdx(idx);
+                        setZoomed(false);
+                      }}
+                      className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border-2 transition ${
+                        idx === imgIdx
+                          ? 'border-sky-500 ring-2 ring-sky-400/40'
+                          : 'border-transparent opacity-65 hover:opacity-100'
+                      }`}
+                    >
+                      <img src={u} alt={`缩略图 ${idx + 1}`} loading="lazy" className="h-full w-full object-cover" />
+                      <span className="absolute bottom-0.5 right-0.5 rounded bg-slate-900/75 px-1 text-[9px] font-bold text-white">
+                        {idx === 0 ? '封' : idx}
+                      </span>
+                    </button>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
-            <p className="text-[10px] text-slate-400 leading-relaxed pt-1">
-              提示：点击左侧图片可切换原尺寸放大；键盘 ← / → 切换多张试阅图，Esc 关闭。
-            </p>
+            {/* Right: Complete Info & Intro + Quick Work Queue */}
+            <div className="w-full md:w-[370px] shrink-0 border-t md:border-t-0 md:border-l border-slate-200 bg-white p-4 space-y-3 md:overflow-y-auto dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(detail?.type || work.type) && (
+                  <span className="rounded-md bg-indigo-100 px-2 py-0.5 text-xs font-bold text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-300">
+                    {detail?.type || work.type}
+                  </span>
+                )}
+                {(detail?.theme || work.theme) && (
+                  <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                    原作：{detail?.theme || work.theme}
+                  </span>
+                )}
+                {statusBadge && (
+                  <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${statusBadge.cls}`}>
+                    {statusBadge.text}
+                  </span>
+                )}
+                {detail && detail.hotCount > 0 && (
+                  <span className="inline-flex items-center gap-0.5 rounded-md bg-orange-100 px-2 py-0.5 text-xs font-bold text-orange-800 dark:bg-orange-500/20 dark:text-orange-300">
+                    <Flame className="h-3 w-3" />
+                    热度 {detail.hotCount}
+                  </span>
+                )}
+              </div>
+
+              {loading && (
+                <div className="flex items-center gap-2 rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-700 dark:bg-sky-950/40 dark:text-sky-300">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  正在加载高清试阅图与规格（尺寸/页数/价格）…
+                </div>
+              )}
+
+              {extras.length > 0 && (
+                <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/60">
+                  {extras.map((ex, i) => (
+                    <div key={`${ex.name}-${i}`} className="min-w-0">
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">{ex.name}</div>
+                      <div className="font-bold text-slate-900 dark:text-white break-words">
+                        {ex.name === '价格' && ex.value === '0' ? '免费 / 无料' : ex.value}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {authors.length > 0 && (
+                <div className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300">
+                  <User className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  <span className="font-semibold">作者/参与：</span>
+                  <span className="truncate">{authors.join('、')}</span>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <div className="text-xs font-bold text-slate-900 dark:text-slate-100">刊物 / 制品介绍</div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-200">
+                  {intro || '摊主未在 CPP 填写文字简介，可按 Enter 放大查看原图。'}
+                </div>
+              </div>
+
+              {tags.length > 0 && (
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    <Tag className="h-3 w-3" />
+                    标签
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {tags.map((t) => (
+                      <span
+                        key={t}
+                        className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                      >
+                        #{t}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Quick clickable work list inside modal so you can jump to any item in this booth */}
+              {worksList.length > 1 && onSelectWorkIndex && (
+                <div className="space-y-1.5 pt-1 border-t border-slate-200 dark:border-slate-800">
+                  <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    本摊全部刊物速跳（{currentWorkIndex + 1}/{worksList.length}）：
+                  </div>
+                  <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto">
+                    {worksList.map((item, idx) => (
+                      <button
+                        key={item.id || idx}
+                        type="button"
+                        onClick={() => onSelectWorkIndex(idx)}
+                        className={`rounded-md px-2 py-1 text-[10px] font-semibold truncate max-w-[165px] border transition ${
+                          idx === currentWorkIndex
+                            ? 'border-sky-600 bg-sky-600 text-white dark:border-sky-400 dark:bg-sky-500 dark:text-slate-950'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-sky-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                        title={item.name}
+                      >
+                        {idx + 1}. {item.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
+        )}
+
+        {/* Bottom Shortcut Hint Bar */}
+        <div className="hidden sm:flex items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 py-1.5 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-400 shrink-0">
+          <div className="flex flex-wrap items-center gap-3">
+            <span><kbd className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-700 dark:text-slate-100">←/→</kbd> 试阅图（末页自动翻下刊）</span>
+            <span><kbd className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-700 dark:text-slate-100">↑/↓</kbd> 切本摊刊物</span>
+            <span><kbd className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-700 dark:text-slate-100">[ / ]</kbd> 直接跳上/下个摊位</span>
+            <span><kbd className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-700 dark:text-slate-100">Enter</kbd> 原图放大</span>
+            <span><kbd className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-700 dark:text-slate-100">Esc</kbd> 关闭</span>
+          </div>
+          {hasNextBooth && onNextBooth && (
+            <button
+              type="button"
+              onClick={onNextBooth}
+              className="text-emerald-700 font-bold hover:underline dark:text-emerald-300 shrink-0"
+            >
+              看完这摊 → 下一摊 ]
+            </button>
+          )}
         </div>
       </div>
     </div>,

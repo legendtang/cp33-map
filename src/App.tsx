@@ -79,7 +79,12 @@ export default function App() {
   const [selectedBooth, setSelectedBooth] = useState<CompactBooth | null>(null);
   const [focusRequest, setFocusRequest] = useState<{ boothCode: string; seq: number } | null>(null);
   const [guidesOpen, setGuidesOpen] = useState(false);
-  const [searchPreviewWork, setSearchPreviewWork] = useState<{ work: LiveWork; boothLabel?: string } | null>(null);
+  const [boothModalOpen, setBoothModalOpen] = useState(false);
+  const [searchPreviewQueue, setSearchPreviewQueue] = useState<{
+    works: LiveWork[];
+    index: number;
+    boothLabels: Array<string | undefined>;
+  } | null>(null);
   const [expandedSearchSections, setExpandedSearchSections] = useState<Set<number>>(() => new Set());
 
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -220,6 +225,25 @@ export default function App() {
   const plannedRoute = useMemo(() => planRoute(routeStops, entryMode), [routeStops, entryMode]);
   const routeBoothSet = useMemo(() => new Set(routeStops.map((s) => s.boothCode)), [routeStops]);
 
+  // Ordered booth navigation queue for rapid Prev/Next booth jumping ([ / ] or inside WorkDetailModal)
+  const navBoothList = useMemo(() => {
+    if (highlightBoothCodes.size > 0) {
+      return booths.filter((b) => highlightBoothCodes.has(b.c));
+    }
+    const targetHall = activeHall || selectedBooth?.h;
+    if (targetHall) {
+      return booths.filter((b) => b.h === targetHall);
+    }
+    return booths;
+  }, [booths, highlightBoothCodes, activeHall, selectedBooth?.h]);
+
+  const navBoothIndex = useMemo(() => {
+    if (!selectedBooth) return -1;
+    return navBoothList.findIndex((b) => b.c === selectedBooth.c);
+  }, [navBoothList, selectedBooth]);
+
+  const anyModalOpen = guidesOpen || boothModalOpen || Boolean(searchPreviewQueue);
+
   const addBoothToRoute = useCallback(
     (booth: CompactBooth) => {
       setRouteStops((prev) => {
@@ -328,6 +352,18 @@ export default function App() {
     setMobilePane('map');
     setFocusRequest((prev) => ({ boothCode: booth.c, seq: (prev?.seq || 0) + 1 }));
   }, []);
+
+  const goPrevNavBooth = useCallback(() => {
+    if (navBoothIndex > 0) {
+      locateBooth(navBoothList[navBoothIndex - 1]);
+    }
+  }, [navBoothIndex, navBoothList, locateBooth]);
+
+  const goNextNavBooth = useCallback(() => {
+    if (navBoothIndex >= 0 && navBoothIndex < navBoothList.length - 1) {
+      locateBooth(navBoothList[navBoothIndex + 1]);
+    }
+  }, [navBoothIndex, navBoothList, locateBooth]);
 
   if (loading) {
     return (
@@ -663,26 +699,30 @@ export default function App() {
                                   实测代表刊物（点按直接站内看大图与简介）：
                                 </div>
                                 <div className="flex flex-wrap gap-1">
-                                  {section.samples.slice(0, 4).map((w) => (
+                                  {section.samples.slice(0, 4).map((w, smpIdx) => (
                                     <button
                                       key={w.id}
                                       type="button"
                                       onClick={() => {
-                                        const b = searchIndex.boothByCircle.get(w.circleId);
-                                        setSearchPreviewWork({
-                                          work: {
-                                            id: w.id,
-                                            name: w.name,
-                                            type: w.type,
-                                            theme: w.theme || section.ip,
-                                            tags: w.tag ? w.tag.split('|').filter(Boolean) : [],
+                                        const list = section.samples.slice(0, 4);
+                                        setSearchPreviewQueue({
+                                          works: list.map((item) => ({
+                                            id: item.id,
+                                            name: item.name,
+                                            type: item.type,
+                                            theme: item.theme || section.ip,
+                                            tags: item.tag ? item.tag.split('|').filter(Boolean) : [],
                                             intro: '',
                                             cover: '',
                                             saleStatus: null,
                                             authors: [],
-                                            cppUrl: `https://www.allcpp.cn/d/${w.id}.do`,
-                                          },
-                                          boothLabel: b ? `${b.c} · ${b.sn || HALL_BY_KEY[b.h].shortLabel}` : undefined,
+                                            cppUrl: `https://www.allcpp.cn/d/${item.id}.do`,
+                                          })),
+                                          index: smpIdx,
+                                          boothLabels: list.map((item) => {
+                                            const b = searchIndex.boothByCircle.get(item.circleId);
+                                            return b ? `${b.c} · ${b.sn || HALL_BY_KEY[b.h].shortLabel}` : undefined;
+                                          }),
                                         });
                                       }}
                                       className="rounded bg-white border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-700 hover:border-sky-400 hover:text-sky-700 truncate max-w-[180px] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
@@ -803,30 +843,36 @@ export default function App() {
                           匹配代表刊物 / 制品（{searchResults.works.length}，点击直接看大图与简介）
                         </div>
                         <div className="space-y-1.5">
-                          {searchResults.works.slice(0, 15).map((w) => (
+                          {searchResults.works.slice(0, 15).map((w, workIdx) => (
                             <div
                               key={w.id}
                               className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5 hover:border-emerald-400 transition shadow-xs dark:border-slate-700/80 dark:bg-slate-800/65"
                             >
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setSearchPreviewWork({
-                                    work: {
-                                      id: w.id,
-                                      name: w.name,
-                                      type: w.type,
-                                      theme: w.theme || w.section.ip,
-                                      tags: w.tag ? w.tag.split('|').filter(Boolean) : [],
+                                onClick={() => {
+                                  const list = searchResults.works.slice(0, 15);
+                                  setSearchPreviewQueue({
+                                    works: list.map((item) => ({
+                                      id: item.id,
+                                      name: item.name,
+                                      type: item.type,
+                                      theme: item.theme || item.section.ip,
+                                      tags: item.tag ? item.tag.split('|').filter(Boolean) : [],
                                       intro: '',
                                       cover: '',
                                       saleStatus: null,
                                       authors: [],
-                                      cppUrl: `https://www.allcpp.cn/d/${w.id}.do`,
-                                    },
-                                    boothLabel: w.booth ? `${w.booth.c} · ${w.booth.sn || HALL_BY_KEY[w.booth.h].shortLabel}` : undefined,
-                                  })
-                                }
+                                      cppUrl: `https://www.allcpp.cn/d/${item.id}.do`,
+                                    })),
+                                    index: workIdx,
+                                    boothLabels: list.map((item) =>
+                                      item.booth
+                                        ? `${item.booth.c} · ${item.booth.sn || HALL_BY_KEY[item.booth.h].shortLabel}`
+                                        : undefined
+                                    ),
+                                  });
+                                }}
                                 className="min-w-0 flex-1 text-left space-y-1"
                               >
                                 <div className="flex items-start justify-between gap-2">
@@ -992,6 +1038,7 @@ export default function App() {
               plannedRoute={plannedRoute}
               theme={resolvedTheme}
               detailOpen={Boolean(selectedBooth)}
+              keyboardEnabled={!anyModalOpen}
               onSelectHall={(h) => setActiveHall(h)}
             />
           ) : (
@@ -1007,6 +1054,7 @@ export default function App() {
               focusRequest={focusRequest}
               theme={resolvedTheme}
               detailOpen={Boolean(selectedBooth)}
+              keyboardEnabled={!anyModalOpen}
               onSelectBooth={(b) => setSelectedBooth(b)}
               onBackToOverview={() => setActiveHall(null)}
               onSwitchHall={(h) => setActiveHall(h)}
@@ -1020,6 +1068,13 @@ export default function App() {
               section={sections[selectedBooth.si]}
               activities={activities}
               inRoute={routeBoothSet.has(selectedBooth.c)}
+              boothIndex={navBoothIndex}
+              totalBooths={navBoothList.length}
+              hasPrevBooth={navBoothIndex > 0}
+              hasNextBooth={navBoothIndex >= 0 && navBoothIndex < navBoothList.length - 1}
+              onPrevBooth={goPrevNavBooth}
+              onNextBooth={goNextNavBooth}
+              onModalOpenChange={setBoothModalOpen}
               onClose={() => setSelectedBooth(null)}
               onToggleRoute={toggleBoothInRoute}
               onLocateOnMap={locateBooth}
@@ -1101,13 +1156,18 @@ export default function App() {
           <span>路线({routeStops.length})</span>
         </button>
       </nav>
-      {/* In-app Modals: Official High-Res Guides & Search Work Preview */}
+      {/* In-app Modals: Official High-Res Guides & Search Work Queue Preview */}
       {guidesOpen && <OfficialGuidesModal onClose={() => setGuidesOpen(false)} />}
-      {searchPreviewWork && (
+      {searchPreviewQueue && (
         <WorkDetailModal
-          work={searchPreviewWork.work}
-          boothLabel={searchPreviewWork.boothLabel}
-          onClose={() => setSearchPreviewWork(null)}
+          work={searchPreviewQueue.works[searchPreviewQueue.index] || null}
+          worksList={searchPreviewQueue.works}
+          currentWorkIndex={searchPreviewQueue.index}
+          onSelectWorkIndex={(idx) =>
+            setSearchPreviewQueue((prev) => (prev ? { ...prev, index: idx } : null))
+          }
+          boothLabel={searchPreviewQueue.boothLabels[searchPreviewQueue.index]}
+          onClose={() => setSearchPreviewQueue(null)}
         />
       )}
     </div>
