@@ -1,1 +1,0 @@
-{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/components/activitiespanel.tsx","./src/components/boothdetailsheet.tsx","./src/components/clovermap.tsx","./src/components/hallcanvasmap.tsx","./src/components/jargonglossary.tsx","./src/components/routepanel.tsx","./src/lib/jargon.ts","./src/lib/routing.ts","./src/lib/venue.ts"],"version":"5.9.3"}
