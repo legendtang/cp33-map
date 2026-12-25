@@ -9,6 +9,8 @@ import {
   Plus,
   Route,
   Search,
+  SkipBack,
+  SkipForward,
   Sparkles,
   Trash2,
   X,
@@ -22,6 +24,13 @@ interface BoothDetailSheetProps {
   section: SectionInfo;
   activities: ActivityItem[];
   inRoute: boolean;
+  boothIndex?: number;
+  totalBooths?: number;
+  hasPrevBooth?: boolean;
+  hasNextBooth?: boolean;
+  onPrevBooth?: () => void;
+  onNextBooth?: () => void;
+  onModalOpenChange?: (open: boolean) => void;
   onClose: () => void;
   onToggleRoute: (booth: CompactBooth) => void;
   onLocateOnMap: (booth: CompactBooth) => void;
@@ -35,6 +44,13 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   section,
   activities,
   inRoute,
+  boothIndex = -1,
+  totalBooths = 0,
+  hasPrevBooth = false,
+  hasNextBooth = false,
+  onPrevBooth,
+  onNextBooth,
+  onModalOpenChange,
   onClose,
   onToggleRoute,
   onLocateOnMap,
@@ -45,7 +61,13 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   const [totalWorks, setTotalWorks] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [workFilter, setWorkFilter] = useState('');
-  const [previewWork, setPreviewWork] = useState<LiveWork | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewWorkIdx, setPreviewWorkIdx] = useState(0);
+
+  useEffect(() => {
+    onModalOpenChange?.(previewOpen);
+    return () => onModalOpenChange?.(false);
+  }, [previewOpen, onModalOpenChange]);
 
   const hallMeta = HALL_BY_KEY[booth.h];
   const plainPos = translateBoothCode(booth.c, booth.h);
@@ -57,6 +79,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
 
   useEffect(() => {
     setWorkFilter('');
+    setPreviewWorkIdx(0);
     if (!booth.cid) {
       setWorks([]);
       setTotalWorks(0);
@@ -141,6 +164,32 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
     );
   }, [works, workFilter]);
 
+  // Keyboard shortcuts when BoothDetailSheet is open (and fullscreen modal is closed):
+  // Enter -> instantly open first publication in fullscreen preview
+  // [ / ] -> jump directly to previous / next booth
+  useEffect(() => {
+    if (previewOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === 'Enter' && filteredWorks.length > 0) {
+        e.preventDefault();
+        setPreviewWorkIdx(0);
+        setPreviewOpen(true);
+      } else if (e.key === '[' && hasPrevBooth && onPrevBooth) {
+        e.preventDefault();
+        onPrevBooth();
+      } else if (e.key === ']' && hasNextBooth && onNextBooth) {
+        e.preventDefault();
+        onNextBooth();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [previewOpen, filteredWorks.length, hasPrevBooth, hasNextBooth, onPrevBooth, onNextBooth]);
+
+  const boothPositionLabel =
+    boothIndex >= 0 && totalBooths > 1 ? `第 ${boothIndex + 1}/${totalBooths} 摊` : undefined;
+
   return (
     <div className="fixed inset-x-0 bottom-0 z-30 max-h-[82dvh] lg:inset-y-3 lg:right-3 lg:left-auto lg:w-[410px] lg:max-h-none flex flex-col rounded-t-2xl lg:rounded-2xl border border-slate-200 bg-white/98 shadow-2xl backdrop-blur-xl overflow-hidden dark:border-slate-700/90 dark:bg-slate-900/98 pb-[env(safe-area-inset-bottom)] lg:pb-0">
       {/* Mobile drag indicator */}
@@ -169,6 +218,48 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
           </h3>
           {booth.cn && booth.cn !== booth.sn && (
             <p className="text-xs text-slate-500 dark:text-slate-400 truncate">社团：{booth.cn}</p>
+          )}
+          {/* Rapid Booth Navigation Bar */}
+          {totalBooths > 1 && (onPrevBooth || onNextBooth) && (
+            <div className="mt-2 flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={!hasPrevBooth}
+                onClick={onPrevBooth}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-bold text-slate-700 hover:border-sky-400 hover:text-sky-700 disabled:opacity-35 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                title="上一个摊位 ( [ )"
+              >
+                <SkipBack className="h-3 w-3" />
+                上一摊
+              </button>
+              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                {boothIndex + 1}/{totalBooths}
+              </span>
+              <button
+                type="button"
+                disabled={!hasNextBooth}
+                onClick={onNextBooth}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-bold text-slate-700 hover:border-sky-400 hover:text-sky-700 disabled:opacity-35 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                title="下一个摊位 ( ] )"
+              >
+                下一摊
+                <SkipForward className="h-3 w-3" />
+              </button>
+              {filteredWorks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewWorkIdx(0);
+                    setPreviewOpen(true);
+                  }}
+                  className="ml-auto inline-flex items-center gap-1 rounded-md bg-sky-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-sky-700 dark:bg-sky-500 dark:text-slate-950"
+                  title="全屏连刷刊物大图 (Enter)"
+                >
+                  <Eye className="h-3 w-3" />
+                  连刷大图
+                </button>
+              )}
+            </div>
           )}
         </div>
         <button
@@ -322,11 +413,14 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
             </div>
           ) : (
             <div className="space-y-2">
-              {filteredWorks.map((w) => (
+              {filteredWorks.map((w, idx) => (
                 <button
                   key={w.id || w.name}
                   type="button"
-                  onClick={() => setPreviewWork(w)}
+                  onClick={() => {
+                    setPreviewWorkIdx(idx);
+                    setPreviewOpen(true);
+                  }}
                   className="w-full text-left flex gap-3 rounded-xl border border-slate-200 bg-white p-2.5 hover:border-sky-400 hover:shadow-xs transition dark:border-slate-800 dark:bg-slate-800/70 dark:hover:border-sky-500/60"
                 >
                   {w.cover ? (
@@ -386,18 +480,27 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
                 </button>
               ))}
               <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                点击任意刊物可直接站内看高清封面、全部试阅大图、尺寸/页数/价格与完整简介，无需跳转 CPP。
+                快捷键：<kbd className="rounded bg-slate-200 px-1 font-mono dark:bg-slate-700">Enter</kbd> 直接全屏连刷大图 · <kbd className="rounded bg-slate-200 px-1 font-mono dark:bg-slate-700">[</kbd>/<kbd className="rounded bg-slate-200 px-1 font-mono dark:bg-slate-700">]</kbd> 切上/下摊位。
               </p>
             </div>
           )}
         </div>
       </div>
 
-      {previewWork && (
+      {previewOpen && (
         <WorkDetailModal
-          work={previewWork}
+          work={filteredWorks[previewWorkIdx] || filteredWorks[0] || null}
+          worksList={filteredWorks}
+          currentWorkIndex={Math.min(previewWorkIdx, Math.max(0, filteredWorks.length - 1))}
+          onSelectWorkIndex={(i) => setPreviewWorkIdx(i)}
           boothLabel={`${booth.c} · ${booth.sn || booth.cn || hallMeta.shortLabel}`}
-          onClose={() => setPreviewWork(null)}
+          boothPositionLabel={boothPositionLabel}
+          boothLoading={loading}
+          hasPrevBooth={hasPrevBooth}
+          hasNextBooth={hasNextBooth}
+          onPrevBooth={onPrevBooth}
+          onNextBooth={onNextBooth}
+          onClose={() => setPreviewOpen(false)}
         />
       )}
     </div>
