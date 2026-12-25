@@ -69,24 +69,24 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
   };
 
   return (
-    <div className="space-y-3 pb-6">
-      {/* Step 1: Hongqiao Hub -> Ticket Gate Selector */}
-      <div className="rounded-xl border border-sky-500/30 bg-sky-950/25 p-3 space-y-2.5">
+    <div className="space-y-3 pb-8">
+      {/* Step 1: Hongqiao Hub -> Ticket Gate */}
+      <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3 space-y-2.5 dark:border-sky-500/30 dark:bg-sky-950/25">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-sky-300">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-sky-800 dark:text-sky-300">
             <Train className="h-4 w-4" />
             起点：虹桥枢纽方向（展馆东侧）
           </div>
           <button
             type="button"
             onClick={onShowOverview}
-            className="text-[11px] font-semibold text-sky-400 hover:underline"
+            className="text-[11px] font-semibold text-sky-600 hover:underline dark:text-sky-400"
           >
             看全馆动线
           </button>
         </div>
 
-        <p className="text-[11px] text-slate-300 leading-relaxed">
+        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
           CP33 官方按票种严格分流安检口！选好你的票种，路线会自动匹配真实入口与最优馆序：
         </p>
 
@@ -101,24 +101,29 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
                 onClick={() => onChangeEntryMode(m)}
                 className={`rounded-lg border px-2 py-2 text-left transition ${
                   active
-                    ? 'border-sky-400 bg-sky-500/20 text-white shadow-sm'
-                    : 'border-slate-700/80 bg-slate-900/70 text-slate-300 hover:border-slate-500'
+                    ? 'border-sky-600 bg-sky-600 text-white shadow-xs dark:border-sky-400 dark:bg-sky-500/25 dark:text-white'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300'
                 }`}
               >
                 <div className="text-xs font-bold leading-tight">
                   {m === 'regular' ? '常服普票' : m === 'vip' ? 'VIP 票' : 'COSER普票'}
                 </div>
-                <div className="mt-0.5 text-[10px] text-sky-300/90 leading-tight">{p.badge}</div>
+                <div
+                  className={`mt-0.5 text-[10px] leading-tight ${
+                    active ? 'text-sky-100 dark:text-sky-300' : 'text-sky-700 dark:text-sky-300/90'
+                  }`}
+                >
+                  {p.badge}
+                </div>
               </button>
             );
           })}
         </div>
 
-        {/* Collapsible Hongqiao Hub -> Venue Entry Guide */}
         <button
           type="button"
           onClick={() => setShowHubIn((v) => !v)}
-          className="flex w-full items-center justify-between rounded-lg bg-slate-900/80 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+          className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-800"
         >
           <span>怎么从虹桥枢纽到【{entry.gateShort}】？</span>
           {showHubIn ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
@@ -131,25 +136,25 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
                 key={idx}
                 className={`rounded-lg border p-2.5 text-xs space-y-1 ${
                   st.recommended
-                    ? 'border-emerald-500/40 bg-emerald-950/25'
-                    : 'border-slate-800 bg-slate-950/60'
+                    ? 'border-emerald-300 bg-emerald-50/80 dark:border-emerald-500/40 dark:bg-emerald-950/25'
+                    : 'border-slate-200 bg-white dark:border-slate-700/80 dark:bg-slate-800/70'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-slate-100">
+                  <span className="font-bold text-slate-900 dark:text-slate-100">
                     {st.method}
                     {st.recommended && (
-                      <span className="ml-1.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                      <span className="ml-1.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] text-white dark:bg-emerald-500/20 dark:text-emerald-300">
                         推荐
                       </span>
                     )}
                   </span>
-                  <span className="text-[11px] font-semibold text-sky-300 shrink-0">{st.duration}</span>
+                  <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-300 shrink-0">{st.duration}</span>
                 </div>
-                <p className="text-[11px] text-slate-300 leading-relaxed">{st.detail}</p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">{st.detail}</p>
               </div>
             ))}
-            <div className="rounded-lg bg-amber-950/30 border border-amber-500/30 p-2 text-[11px] text-amber-200 space-y-1">
+            <div className="rounded-lg bg-amber-50 border border-amber-200 p-2 text-[11px] text-amber-900 space-y-1 dark:bg-amber-950/30 dark:border-amber-500/30 dark:text-amber-200">
               {entry.tips.map((t, i) => (
                 <div key={i}>• {t}</div>
               ))}
@@ -158,11 +163,11 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
         )}
       </div>
 
-      {/* Step 2: Optimized In-Venue Multi-Stop Route */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 space-y-2.5">
+      {/* Step 2: Optimized Multi-Stop Route */}
+      <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5 shadow-xs dark:border-slate-800 dark:bg-slate-800/60">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-            <Navigation className="h-4 w-4 text-sky-400" />
+          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+            <Navigation className="h-4 w-4 text-sky-600 dark:text-sky-400" />
             场内最优排线（已自动顺路排序）
           </div>
           {plannedRoute.orderedStops.length > 0 && (
@@ -170,7 +175,7 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
               <button
                 type="button"
                 onClick={copyPlanText}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:border-sky-400"
+                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <Copy className="h-3 w-3" />
                 {copied ? '已复制' : '复制行程'}
@@ -178,7 +183,7 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
               <button
                 type="button"
                 onClick={onClearAll}
-                className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-950/40 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-900/50"
+                className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-300"
               >
                 <Trash2 className="h-3 w-3" />
                 清空
@@ -188,47 +193,44 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
         </div>
 
         {plannedRoute.orderedStops.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-slate-700 bg-slate-950/50 p-4 text-center space-y-1.5">
-            <Sparkles className="mx-auto h-5 w-5 text-sky-400" />
-            <div className="text-xs font-semibold text-slate-200">还没有添加逛展目标</div>
-            <p className="text-[11px] text-slate-400 leading-relaxed">
-              去「搜 IP / 刊物 / 摊位」搜索想看的 IP 或点击地图上的任意摊位，点「加入逛展路线」，这里会自动从【{entry.gateShort}】帮你算出少走冤枉路的最短顺序！
+          <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-center space-y-1.5 dark:border-slate-700 dark:bg-slate-900/50">
+            <Sparkles className="mx-auto h-5 w-5 text-sky-600 dark:text-sky-400" />
+            <div className="text-xs font-bold text-slate-800 dark:text-slate-200">还没有添加逛展目标</div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              去「全量 IP 筛选」或「搜索」找到想逛的 IP/摊位，点「+路线」，这里会自动从【{entry.gateShort}】帮你算出少走冤枉路的最短顺序！
             </p>
           </div>
         ) : (
           <>
-            {/* Summary bar */}
-            <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-950/80 p-2.5 text-center border border-slate-800">
+            <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-50 p-2.5 text-center border border-slate-200 dark:bg-slate-900/70 dark:border-slate-700/80">
               <div>
-                <div className="text-[10px] text-slate-400">目标摊位</div>
-                <div className="text-sm font-black text-white">{plannedRoute.orderedStops.length} 站</div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">目标摊位</div>
+                <div className="text-sm font-black text-slate-900 dark:text-white">{plannedRoute.orderedStops.length} 站</div>
               </div>
               <div>
-                <div className="text-[10px] text-slate-400">预估步程</div>
-                <div className="text-sm font-black text-sky-300">~{plannedRoute.totalMeters} m</div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">预估步程</div>
+                <div className="text-sm font-black text-sky-700 dark:text-sky-300">~{plannedRoute.totalMeters} m</div>
               </div>
               <div>
-                <div className="text-[10px] text-slate-400">纯步行约</div>
-                <div className="text-sm font-black text-emerald-300">{plannedRoute.totalMinutes} 分钟</div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">纯步行约</div>
+                <div className="text-sm font-black text-emerald-700 dark:text-emerald-300">{plannedRoute.totalMinutes} 分钟</div>
               </div>
             </div>
 
-            {/* Hall Sequence Pills */}
             <div className="flex flex-wrap items-center gap-1 text-[11px]">
-              <span className="rounded bg-emerald-500/20 px-2 py-0.5 font-semibold text-emerald-300">
+              <span className="rounded bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
                 {entry.gateShort}
               </span>
               {plannedRoute.hallSequence.map((h) => (
                 <React.Fragment key={h}>
-                  <span className="text-slate-500">→</span>
-                  <span className="rounded bg-sky-500/20 px-2 py-0.5 font-semibold text-sky-200">
+                  <span className="text-slate-400">→</span>
+                  <span className="rounded bg-sky-100 px-2 py-0.5 font-semibold text-sky-800 dark:bg-sky-500/20 dark:text-sky-200">
                     {HALL_BY_KEY[h].shortLabel}({h})
                   </span>
                 </React.Fragment>
               ))}
             </div>
 
-            {/* Ordered Stop Cards */}
             <div className="space-y-2">
               {plannedRoute.orderedStops.map((stop, idx) => {
                 const leg = plannedRoute.legs[idx];
@@ -237,19 +239,19 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
                     key={stop.id}
                     className={`rounded-xl border p-2.5 transition ${
                       stop.done
-                        ? 'border-emerald-500/30 bg-emerald-950/15 opacity-70'
-                        : 'border-slate-800 bg-slate-950/75 hover:border-sky-500/50'
+                        ? 'border-emerald-200 bg-emerald-50/50 opacity-75 dark:border-emerald-500/30 dark:bg-emerald-950/15'
+                        : 'border-slate-200 bg-slate-50/60 hover:border-sky-400 dark:border-slate-700/80 dark:bg-slate-900/60'
                     }`}
                   >
                     <div className="flex items-start gap-2">
                       <button
                         type="button"
                         onClick={() => onToggleDone(stop.id)}
-                        className="mt-0.5 shrink-0 text-slate-400 hover:text-emerald-400"
+                        className="mt-0.5 shrink-0 text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400"
                         title={stop.done ? '取消打卡' : '标记已买/已去'}
                       >
                         {stop.done ? (
-                          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                         ) : (
                           <Circle className="h-4 w-4" />
                         )}
@@ -257,20 +259,20 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
 
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-sky-500 text-[11px] font-black text-slate-950">
+                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-sky-600 text-[11px] font-black text-white dark:bg-sky-500 dark:text-slate-950">
                             {idx + 1}
                           </span>
-                          <span className="font-black text-xs text-rose-300">{stop.boothCode}</span>
-                          <span className="text-xs font-bold text-white truncate">
+                          <span className="font-black text-xs text-rose-700 dark:text-rose-300">{stop.boothCode}</span>
+                          <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
                             {stop.shopName || stop.circleName || stop.ip}
                           </span>
                         </div>
-                        <div className="mt-0.5 text-[11px] text-sky-300/90 truncate">
+                        <div className="mt-0.5 text-[11px] text-sky-700 dark:text-sky-300/90 truncate">
                           {stop.ip} · {stop.sectionPlain}
                         </div>
                         {leg && (
-                          <div className="mt-1 flex items-center gap-1 text-[10px] text-slate-400">
-                            <Footprints className="h-3 w-3 shrink-0 text-slate-500" />
+                          <div className="mt-1 flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+                            <Footprints className="h-3 w-3 shrink-0" />
                             <span>
                               {leg.hint}（~{leg.distanceMeters}m / {leg.minutes}分）
                             </span>
@@ -282,7 +284,7 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
                         <button
                           type="button"
                           onClick={() => onLocateStop(stop)}
-                          className="rounded-md bg-slate-800 p-1.5 text-sky-300 hover:bg-sky-500 hover:text-slate-950"
+                          className="rounded-md bg-white border border-slate-200 p-1.5 text-sky-600 hover:bg-sky-600 hover:text-white dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300"
                           title="在精图中定位"
                         >
                           <MapPin className="h-3.5 w-3.5" />
@@ -290,7 +292,7 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
                         <button
                           type="button"
                           onClick={() => onRemoveStop(stop.id)}
-                          className="rounded-md bg-slate-800 p-1.5 text-slate-400 hover:bg-rose-500/30 hover:text-rose-300"
+                          className="rounded-md bg-white border border-slate-200 p-1.5 text-slate-400 hover:bg-rose-100 hover:text-rose-600 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-rose-500/30 dark:hover:text-rose-300"
                           title="移除"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -305,12 +307,12 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
         )}
       </div>
 
-      {/* Step 3: Return to Hongqiao Hub Guide */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 space-y-2">
+      {/* Step 3: Return to Hongqiao Hub */}
+      <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2 shadow-xs dark:border-slate-800 dark:bg-slate-800/60">
         <button
           type="button"
           onClick={() => setShowHubOut((v) => !v)}
-          className="flex w-full items-center justify-between text-xs font-bold text-emerald-300"
+          className="flex w-full items-center justify-between text-xs font-bold text-emerald-700 dark:text-emerald-300"
         >
           <span>逛完怎么回虹桥枢纽？（离场抄近路）</span>
           {showHubOut ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
@@ -319,15 +321,18 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
         {showHubOut && (
           <div className="space-y-2 pt-1">
             {EXIT_TO_HONGQIAO.map((ex, i) => (
-              <div key={i} className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 text-xs space-y-1">
+              <div
+                key={i}
+                className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs space-y-1 dark:border-slate-700/80 dark:bg-slate-900/60"
+              >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-amber-300">{ex.window}</span>
-                  <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300 shrink-0">
+                  <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">{ex.window}</span>
+                  <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 shrink-0 dark:bg-emerald-500/20 dark:text-emerald-300">
                     {ex.badge}
                   </span>
                 </div>
-                <div className="font-bold text-white">{ex.title}</div>
-                <p className="text-[11px] text-slate-300 leading-relaxed">{ex.detail}</p>
+                <div className="font-bold text-slate-900 dark:text-white">{ex.title}</div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">{ex.detail}</p>
               </div>
             ))}
           </div>

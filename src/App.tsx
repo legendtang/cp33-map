@@ -1,16 +1,22 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Compass,
+  Filter,
   Gift,
   Layers,
   Loader2,
   Map as MapIcon,
   MapPin,
+  Monitor,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Route,
   Search,
   Sparkles,
+  Sun,
   X,
 } from 'lucide-react';
 import type {
@@ -24,21 +30,26 @@ import type {
   ServicePoint,
 } from './types';
 import { buildSearchIndex, QUICK_IP_CHIPS, runSearch } from './lib/jargon';
+import { buildIpCatalog, type IpGroup } from './lib/ipCatalog';
 import { HALL_BY_KEY, translateBoothCode } from './lib/venue';
 import { planRoute } from './lib/routing';
+import { useTheme } from './lib/theme';
 import { CloverMap } from './components/CloverMap';
 import { HallCanvasMap } from './components/HallCanvasMap';
 import { BoothDetailSheet } from './components/BoothDetailSheet';
 import { RoutePanel } from './components/RoutePanel';
 import { JargonGlossary } from './components/JargonGlossary';
 import { ActivitiesPanel } from './components/ActivitiesPanel';
+import { IpFilterExplorer } from './components/IpFilterExplorer';
 
-type SidebarTab = 'search' | 'route' | 'jargon' | 'activities';
+type SidebarTab = 'ips' | 'search' | 'route' | 'jargon' | 'activities';
 
 const STORAGE_STOPS_KEY = 'cp33_route_stops_v1';
 const STORAGE_ENTRY_KEY = 'cp33_entry_mode_v1';
 
 export default function App() {
+  const { preference: themePref, resolved: resolvedTheme, cyclePreference } = useTheme();
+
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sections, setSections] = useState<SectionInfo[]>([]);
@@ -47,14 +58,22 @@ export default function App() {
   const [services, setServices] = useState<ServicePoint[]>([]);
   const [activities, setActivities] = useState<ActivityItem[]>([]);
 
-  const [tab, setTab] = useState<SidebarTab>('search');
+  // Default to full All-IP explorer so users can immediately filter across ALL IPs
+  const [tab, setTab] = useState<SidebarTab>('ips');
   const [mobilePane, setMobilePane] = useState<'panel' | 'map'>('panel');
+  // Collapsible sidebar for iPad & PC users who want full-screen map
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+
   const [query, setQuery] = useState('');
   const [hallFilter, setHallFilter] = useState<HallKey | 'ALL'>('ALL');
+  const [selectedIpIds, setSelectedIpIds] = useState<Set<string>>(() => new Set());
+  const [selectedSectionIndices, setSelectedSectionIndices] = useState<Set<number>>(() => new Set());
+
   const [activeHall, setActiveHall] = useState<HallKey | null>(null);
   const [selectedBooth, setSelectedBooth] = useState<CompactBooth | null>(null);
   const [focusRequest, setFocusRequest] = useState<{ boothCode: string; seq: number } | null>(null);
-  const [activeSectionRaw, setActiveSectionRaw] = useState<string | null>(null);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [entryMode, setEntryMode] = useState<EntryTicketMode>(() => {
     try {
@@ -87,7 +106,27 @@ export default function App() {
     } catch {}
   }, [routeStops]);
 
-  // Load static CP33 datasets in parallel
+  // PC keyboard shortcuts: '/' focus search, 'Escape' close booth detail
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && selectedBooth) {
+        setSelectedBooth(null);
+      } else if (
+        e.key === '/' &&
+        !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
+      ) {
+        e.preventDefault();
+        setTab('search');
+        setSidebarOpen(true);
+        setMobilePane('panel');
+        setTimeout(() => searchInputRef.current?.focus(), 40);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedBooth]);
+
+  // Load static CP33 datasets
   useEffect(() => {
     let cancelled = false;
     Promise.all([
@@ -124,26 +163,34 @@ export default function App() {
   }, []);
 
   const searchIndex = useMemo(() => buildSearchIndex(sections, booths), [sections, booths]);
+  const ipCatalog = useMemo(() => buildIpCatalog(sections, booths), [sections, booths]);
 
   const searchResults = useMemo(
     () => runSearch(query, sections, booths, searchIndex, hallFilter),
     [query, sections, booths, searchIndex, hallFilter]
   );
 
-  // Determine which booths to highlight on both cloverleaf and single-hall maps
+  // Unified map highlight set: respects multi-select IP/section filter OR active search query
   const highlightBoothCodes = useMemo(() => {
     const set = new Set<string>();
-    if (activeSectionRaw !== null) {
-      const si = sections.findIndex((s) => s.raw === activeSectionRaw);
-      if (si >= 0) {
-        for (const b of booths) {
-          if (b.si === si) set.add(b.c);
+
+    // Priority 1: Multi-select IP / Sub-section filters
+    if (selectedIpIds.size > 0 || selectedSectionIndices.size > 0) {
+      const activeSecSet = new Set<number>(selectedSectionIndices);
+      for (const g of ipCatalog) {
+        if (selectedIpIds.has(g.id)) {
+          for (const s of g.sections) activeSecSet.add(s.index);
         }
-        return set;
       }
+      for (const b of booths) {
+        if (hallFilter !== 'ALL' && b.h !== hallFilter) continue;
+        if (activeSecSet.has(b.si)) set.add(b.c);
+      }
+      return set;
     }
+
+    // Priority 2: Free-text search query
     if (query.trim()) {
-      // Include all booths from strongly matched sections + direct booth matches
       const strongSecIndices = new Set(
         searchResults.sections.filter((s) => s.score >= 70).map((s) => s.index)
       );
@@ -159,10 +206,9 @@ export default function App() {
       }
     }
     return set;
-  }, [activeSectionRaw, query, sections, booths, searchResults, hallFilter]);
+  }, [selectedIpIds, selectedSectionIndices, ipCatalog, query, booths, searchResults, hallFilter]);
 
   const plannedRoute = useMemo(() => planRoute(routeStops, entryMode), [routeStops, entryMode]);
-
   const routeBoothSet = useMemo(() => new Set(routeStops.map((s) => s.boothCode)), [routeStops]);
 
   const addBoothToRoute = useCallback(
@@ -208,7 +254,6 @@ export default function App() {
       if (si < 0) return;
       const inSec = booths.filter((b) => b.si === si);
       if (inSec.length === 0) return;
-      // Pick the centroid-most booth in the primary hall so the user lands right in the middle of that IP zone
       const primaryHall = sec.halls[0] || inSec[0].h;
       const hallGroup = inSec.filter((b) => b.h === primaryHall);
       const mid = hallGroup[Math.floor(hallGroup.length / 2)] || inSec[0];
@@ -218,6 +263,55 @@ export default function App() {
     [sections, booths, addBoothToRoute]
   );
 
+  const addIpCentroidToRoute = useCallback(
+    (group: IpGroup) => {
+      const secSet = new Set(group.sections.map((x) => x.index));
+      const primaryHall =
+        hallFilter !== 'ALL' && (group.hallCounts[hallFilter] || 0) > 0
+          ? hallFilter
+          : group.halls[0];
+      const candidates = booths.filter(
+        (b) => secSet.has(b.si) && (!primaryHall || b.h === primaryHall)
+      );
+      if (candidates.length === 0) return;
+      const mid = candidates[Math.floor(candidates.length / 2)];
+      addBoothToRoute(mid);
+      setTab('route');
+    },
+    [booths, hallFilter, addBoothToRoute]
+  );
+
+  const toggleIpSelection = useCallback((ipId: string) => {
+    setSelectedIpIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(ipId)) next.delete(ipId);
+      else next.add(ipId);
+      return next;
+    });
+  }, []);
+
+  const toggleSectionSelection = useCallback((si: number) => {
+    setSelectedSectionIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(si)) next.delete(si);
+      else next.add(si);
+      return next;
+    });
+  }, []);
+
+  const clearAllFilters = useCallback(() => {
+    setSelectedIpIds(new Set());
+    setSelectedSectionIndices(new Set());
+    setQuery('');
+    setHallFilter('ALL');
+  }, []);
+
+  const updateSearchQuery = useCallback((value: string) => {
+    setQuery(value);
+    setSelectedIpIds(new Set());
+    setSelectedSectionIndices(new Set());
+  }, []);
+
   const locateBooth = useCallback((booth: CompactBooth) => {
     setSelectedBooth(booth);
     setActiveHall(booth.h);
@@ -225,125 +319,117 @@ export default function App() {
     setFocusRequest((prev) => ({ boothCode: booth.c, seq: (prev?.seq || 0) + 1 }));
   }, []);
 
-  const focusSectionOnMap = useCallback((sec: SectionInfo) => {
-    setActiveSectionRaw(sec.raw);
-    setQuery(sec.raw || sec.ip);
-    if (sec.halls.length === 1) {
-      setActiveHall(sec.halls[0]);
-    } else {
-      setActiveHall(null);
-    }
-    setMobilePane('map');
-  }, []);
-
   if (loading) {
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-slate-950 text-slate-200">
-        <Loader2 className="h-8 w-8 animate-spin text-sky-400" />
-        <div className="text-sm font-semibold">正在载入 CP33 10,745 个摊位与 535 个黑话词典…</div>
+      <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-slate-50 text-slate-700 dark:bg-slate-900 dark:text-slate-200">
+        <Loader2 className="h-8 w-8 animate-spin text-sky-600 dark:text-sky-400" />
+        <div className="text-sm font-semibold">正在载入 CP33 10,745 个摊位与全部 IP 词典…</div>
       </div>
     );
   }
 
   if (loadError) {
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-slate-950 p-6 text-center text-rose-300">
+      <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-slate-50 p-6 text-center text-rose-700 dark:bg-slate-900 dark:text-rose-300">
         <div className="text-base font-bold">地图数据加载失败</div>
-        <div className="text-xs text-slate-400">{loadError}</div>
+        <div className="text-xs text-slate-500 dark:text-slate-400">{loadError}</div>
       </div>
     );
   }
 
   const hallList: Array<HallKey | 'ALL'> = ['ALL', '壹', '贰', '叁', '肆', '伍', '陆', '捌'];
+  const activeFilterCount = selectedIpIds.size + selectedSectionIndices.size;
+
+  const ThemeIcon = themePref === 'system' ? Monitor : themePref === 'light' ? Sun : Moon;
+  const themeLabel = themePref === 'system' ? '自动' : themePref === 'light' ? '日间' : '暗黑';
 
   return (
-    <div className="flex h-full w-full flex-col bg-slate-950 text-slate-100">
-      {/* Top Compact Header */}
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-slate-800 bg-slate-900/95 px-3">
+    <div className="flex h-[100dvh] w-full flex-col bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100 transition-colors pt-[env(safe-area-inset-top)]">
+      {/* Top Bar */}
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-sky-400 to-indigo-500 text-xs font-black text-slate-950">
+          {/* Tablet & PC Sidebar Collapse Toggle */}
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((v) => !v)}
+            className="hidden md:inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:text-white"
+            title={sidebarOpen ? '收起侧栏看大地图' : '展开侧栏'}
+            aria-label={sidebarOpen ? '收起侧栏' : '展开侧栏'}
+          >
+            {sidebarOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
+          </button>
+
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 text-xs font-black text-white shadow-xs">
             CP
           </div>
           <div className="min-w-0">
-            <h1 className="text-sm font-black tracking-tight text-white truncate">
+            <h1 className="text-sm font-black tracking-tight text-slate-900 dark:text-white truncate">
               CP33 人话导览地图
             </h1>
-            <p className="hidden sm:block text-[10px] text-slate-400 truncate">
-              黑话秒懂 · IP搜刊搜摊 · 虹桥枢纽直达路线 · 10,745 摊高清矢量图
+            <p className="hidden lg:block text-[10px] text-slate-500 dark:text-slate-400 truncate">
+              全量 {ipCatalog.length} 个 IP 多选筛摊 · 535 专区黑话翻译 · 虹桥枢纽路线规划 · 10,745 摊高清矢量图
             </p>
           </div>
         </div>
 
-        {/* Mobile View Switcher */}
-        <div className="flex items-center gap-1 md:hidden">
-          <button
-            type="button"
-            onClick={() => setMobilePane('panel')}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold ${
-              mobilePane === 'panel' ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-300'
-            }`}
-          >
-            <Search className="h-3.5 w-3.5" />
-            搜索/路线
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobilePane('map')}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold ${
-              mobilePane === 'map' ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-300'
-            }`}
-          >
-            <MapIcon className="h-3.5 w-3.5" />
-            地图
-            {highlightBoothCodes.size > 0 && (
-              <span className="rounded-full bg-amber-400 px-1 text-[10px] text-slate-950">
-                {highlightBoothCodes.size}
-              </span>
-            )}
-          </button>
-        </div>
-
-        {/* Desktop Quick Status */}
-        <div className="hidden md:flex items-center gap-2 text-xs">
+        {/* Right Controls */}
+        <div className="flex items-center gap-1.5 shrink-0">
           {highlightBoothCodes.size > 0 && (
             <button
               type="button"
-              onClick={() => {
-                setQuery('');
-                setActiveSectionRaw(null);
-              }}
-              className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 border border-amber-400/40 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-400/30"
+              onClick={clearAllFilters}
+              className="hidden sm:inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-200 dark:bg-amber-400/20 dark:border-amber-400/40 dark:text-amber-300"
             >
-              地图高亮 {highlightBoothCodes.size} 摊
+              已高亮 {highlightBoothCodes.size} 摊
               <X className="h-3 w-3" />
             </button>
           )}
+
+          {/* Theme Switcher (Auto / Light / Dark) */}
           <button
             type="button"
-            onClick={() => setTab('route')}
-            className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/15 px-3 py-1 text-xs font-bold text-sky-300 hover:bg-sky-500/25"
+            onClick={cyclePreference}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-semibold text-slate-700 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-sky-400"
+            title="切换外观模式（自动跟随设备 / 日间 / 暗黑）"
+          >
+            <ThemeIcon className="h-3.5 w-3.5" />
+            <span className="hidden xs:inline sm:inline">{themeLabel}</span>
+          </button>
+
+          {/* Desktop/iPad Route Shortcut */}
+          <button
+            type="button"
+            onClick={() => {
+              setTab('route');
+              setSidebarOpen(true);
+              setMobilePane('panel');
+            }}
+            className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-300"
           >
             <Route className="h-3.5 w-3.5" />
-            虹桥入场路线（{routeStops.length}站）
+            路线({routeStops.length})
           </button>
         </div>
       </header>
 
-      {/* Main Split Workspace */}
+      {/* Main Responsive Workspace */}
       <div className="relative flex flex-1 min-h-0 overflow-hidden">
-        {/* Left Control / Search / Route / Jargon Panel */}
+        {/* Left Explorer Panel (Phone: full width when mobilePane==='panel'; iPad: 350px collapsible; PC: 430px collapsible) */}
         <aside
           className={`${
             mobilePane === 'panel' ? 'flex' : 'hidden'
-          } md:flex w-full md:w-[430px] shrink-0 flex-col border-r border-slate-800 bg-slate-950 min-h-0`}
+          } ${
+            sidebarOpen ? 'md:flex' : 'md:hidden'
+          } w-full md:w-[350px] lg:w-[410px] xl:w-[440px] shrink-0 flex-col border-r border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900 min-h-0`}
         >
-          {/* 4 Main Tabs */}
-          <nav className="grid grid-cols-4 gap-1 border-b border-slate-800 bg-slate-900/70 p-1.5 shrink-0">
+          {/* 5 Clean Feature Tabs */}
+          <nav className="grid grid-cols-5 gap-1 border-b border-slate-200 bg-white p-1.5 shrink-0 dark:border-slate-800 dark:bg-slate-900/90">
             {[
-              { id: 'search', label: '搜IP/摊/刊', icon: Search },
+              { id: 'ips', label: activeFilterCount > 0 ? `全IP(${activeFilterCount})` : '全量IP', icon: Filter },
+              { id: 'search', label: '搜刊/摊', icon: Search },
               { id: 'route', label: `路线(${routeStops.length})`, icon: Route },
-              { id: 'jargon', label: '黑话翻译', icon: Sparkles },
-              { id: 'activities', label: '集章/邮票', icon: Gift },
+              { id: 'jargon', label: '黑话词典', icon: Sparkles },
+              { id: 'activities', label: '集章邮票', icon: Gift },
             ].map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
@@ -352,44 +438,61 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id as SidebarTab)}
-                  className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[11px] font-bold transition ${
+                  className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[10px] sm:text-[11px] font-bold transition ${
                     active
-                      ? 'bg-sky-500 text-slate-950 shadow-sm'
-                      : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'
+                      ? 'bg-sky-600 text-white shadow-xs dark:bg-sky-500 dark:text-slate-950'
+                      : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
-                  <span>{item.label}</span>
+                  <span className="truncate max-w-full px-0.5">{item.label}</span>
                 </button>
               );
             })}
           </nav>
 
-          {/* Tab Content Area */}
+          {/* Tab Body */}
           <div className="flex-1 overflow-y-auto px-3 pt-3 min-h-0">
+            {tab === 'ips' && (
+              <IpFilterExplorer
+                catalog={ipCatalog}
+                sections={sections}
+                booths={booths}
+                hallFilter={hallFilter}
+                selectedIpIds={selectedIpIds}
+                selectedSectionIndices={selectedSectionIndices}
+                routeBoothSet={routeBoothSet}
+                onChangeHallFilter={setHallFilter}
+                onToggleIp={toggleIpSelection}
+                onToggleSection={toggleSectionSelection}
+                onClearSelection={clearAllFilters}
+                onLocateBooth={locateBooth}
+                onToggleBoothInRoute={toggleBoothInRoute}
+                onOpenMapWithFilter={(targetHall) => {
+                  setActiveHall(targetHall);
+                  setMobilePane('map');
+                }}
+                onAddIpCentroidToRoute={addIpCentroidToRoute}
+              />
+            )}
+
             {tab === 'search' && (
-              <div className="space-y-3 pb-6">
-                {/* Search Input */}
+              <div className="space-y-3 pb-8">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                   <input
+                    ref={searchInputRef}
                     type="text"
                     value={query}
-                    onChange={(e) => {
-                      setQuery(e.target.value);
-                      setActiveSectionRaw(null);
-                    }}
-                    placeholder="搜真实IP(明日方舟/崩铁/鬼灭)、黑话、刊物、摊位(如8馆辛78)..."
-                    className="w-full rounded-xl border border-slate-700 bg-slate-900 pl-9 pr-9 py-2 text-xs text-white placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                    onChange={(e) => updateSearchQuery(e.target.value)}
+                    placeholder="搜真实IP、黑话、刊物名、摊名、社团或 8馆辛78..."
+                    className="w-full rounded-xl border border-slate-300 bg-white pl-9 pr-9 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-white dark:placeholder:text-slate-500"
                   />
                   {query && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setQuery('');
-                        setActiveSectionRaw(null);
-                      }}
-                      className="absolute right-2.5 top-2 rounded p-0.5 text-slate-400 hover:text-white"
+                      onClick={() => updateSearchQuery('')}
+                      className="absolute right-2.5 top-2 rounded p-0.5 text-slate-400 hover:text-slate-800 dark:hover:text-white"
                       aria-label="清空搜索"
                     >
                       <X className="h-4 w-4" />
@@ -406,10 +509,10 @@ export default function App() {
                         key={hk}
                         type="button"
                         onClick={() => setHallFilter(hk)}
-                        className={`shrink-0 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                        className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition border ${
                           active
-                            ? 'bg-sky-500/25 border border-sky-400 text-sky-200'
-                            : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200'
+                            ? 'border-sky-600 bg-sky-600 text-white dark:border-sky-400 dark:bg-sky-500/25 dark:text-sky-200'
+                            : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300'
                         }`}
                       >
                         {hk === 'ALL' ? '全馆' : `${HALL_BY_KEY[hk].shortLabel}(${hk})`}
@@ -418,23 +521,26 @@ export default function App() {
                   })}
                 </div>
 
-                {/* Empty query state: Hot IP chips + Quick Hall Cards */}
                 {!query.trim() ? (
                   <div className="space-y-4">
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between text-xs font-bold text-slate-300">
-                        <span>热门 IP 一键直达（已自动翻译官方黑话）</span>
+                      <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
+                        <span>热门 IP 快捷搜索</span>
+                        <button
+                          type="button"
+                          onClick={() => setTab('ips')}
+                          className="text-[11px] font-semibold text-sky-600 hover:underline dark:text-sky-400"
+                        >
+                          查看全部 {ipCatalog.length} 个 IP →
+                        </button>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {QUICK_IP_CHIPS.map((chip) => (
                           <button
                             key={chip.label}
                             type="button"
-                            onClick={() => {
-                              setQuery(chip.query);
-                              setActiveSectionRaw(null);
-                            }}
-                            className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-400 hover:text-sky-300 transition"
+                            onClick={() => updateSearchQuery(chip.query)}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-sky-500 hover:text-sky-700 transition dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-sky-400"
                           >
                             {chip.label}
                           </button>
@@ -442,11 +548,10 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* 7 Halls Plain-Chinese Directory */}
                     <div className="space-y-2">
-                      <div className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                        <Layers className="h-3.5 w-3.5 text-sky-400" />
-                        7 大展馆一眼看懂（点展馆直接看高清矢量图）
+                      <div className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                        <Layers className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                        7 大展馆速览（点击进入高清矢量精图）
                       </div>
                       <div className="space-y-1.5">
                         {(['壹', '贰', '叁', '肆', '伍', '陆', '捌'] as HallKey[]).map((hk) => {
@@ -459,18 +564,18 @@ export default function App() {
                                 setActiveHall(hk);
                                 setMobilePane('map');
                               }}
-                              className="w-full text-left rounded-xl border border-slate-800 bg-slate-900/70 p-2.5 hover:border-sky-500/60 transition flex items-start justify-between gap-2"
+                              className="w-full text-left rounded-xl border border-slate-200 bg-white p-2.5 hover:border-sky-400 transition flex items-start justify-between gap-2 shadow-xs dark:border-slate-700/80 dark:bg-slate-800/65"
                             >
                               <div className="min-w-0">
                                 <div className="flex items-center gap-2">
-                                  <span className="text-xs font-black text-white">{hm.fullLabel}</span>
-                                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-sky-300">
+                                  <span className="text-xs font-black text-slate-900 dark:text-white">{hm.fullLabel}</span>
+                                  <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-slate-700 dark:text-sky-300">
                                     {hm.wing}
                                   </span>
                                 </div>
-                                <div className="mt-0.5 text-[11px] text-slate-400">{hm.highlights}</div>
+                                <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{hm.highlights}</div>
                               </div>
-                              <Compass className="h-4 w-4 shrink-0 text-slate-500 mt-0.5" />
+                              <Compass className="h-4 w-4 shrink-0 text-slate-400 mt-0.5" />
                             </button>
                           );
                         })}
@@ -482,7 +587,7 @@ export default function App() {
                     {/* 1. Matched IP / Sections */}
                     {searchResults.sections.length > 0 && (
                       <div className="space-y-2">
-                        <div className="flex items-center justify-between text-xs font-bold text-sky-300">
+                        <div className="flex items-center justify-between text-xs font-bold text-sky-700 dark:text-sky-300">
                           <span>匹配 IP / 专区（{searchResults.sections.length}）</span>
                           <button
                             type="button"
@@ -490,40 +595,39 @@ export default function App() {
                               setActiveHall(null);
                               setMobilePane('map');
                             }}
-                            className="text-[11px] text-amber-300 hover:underline"
+                            className="text-[11px] text-amber-700 hover:underline dark:text-amber-300"
                           >
-                            在四叶草全图查看分布 →
+                            在四叶草全图看分布 →
                           </button>
                         </div>
 
-                        {searchResults.sections.slice(0, 12).map(({ section }) => (
+                        {searchResults.sections.slice(0, 12).map(({ index, section }) => (
                           <div
-                            key={section.raw || '__empty__'}
-                            className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 space-y-2"
+                            key={section.raw || `__empty__-${index}`}
+                            className="rounded-xl border border-slate-200 bg-white p-3 space-y-2 shadow-xs dark:border-slate-700/80 dark:bg-slate-800/70"
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0">
-                                <div className="text-sm font-bold text-white">{section.ip}</div>
-                                <div className="text-[11px] text-slate-300 leading-snug mt-0.5">
+                                <div className="text-sm font-bold text-slate-900 dark:text-white">{section.ip}</div>
+                                <div className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug mt-0.5">
                                   {section.plain}
                                 </div>
                                 {section.raw && (
-                                  <div className="text-[10px] text-amber-300/80 mt-0.5 font-mono">
+                                  <div className="text-[10px] text-amber-700 dark:text-amber-300/85 mt-0.5 font-mono">
                                     官方原黑话：{section.raw}
                                   </div>
                                 )}
                               </div>
-                              <span className="shrink-0 rounded-full bg-sky-500/20 px-2 py-0.5 text-[11px] font-bold text-sky-300">
+                              <span className="shrink-0 rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
                                 {section.count} 摊
                               </span>
                             </div>
 
-                            {/* Sample real publications in this section */}
                             {section.samples.length > 0 && (
-                              <div className="rounded-lg bg-slate-950/70 p-2 space-y-1 border border-slate-800/80">
-                                <div className="text-[10px] font-semibold text-slate-400 flex items-center gap-1">
-                                  <BookOpen className="h-3 w-3 text-emerald-400" />
-                                  本区实测代表刊物/制品（点下方摊位可查全摊清单）：
+                              <div className="rounded-lg bg-slate-50 p-2 space-y-1 border border-slate-200/80 dark:bg-slate-900/60 dark:border-slate-700/80">
+                                <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                                  <BookOpen className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                                  实测代表刊物/制品（点摊位可查全摊清单）：
                                 </div>
                                 <div className="flex flex-wrap gap-1">
                                   {section.samples.slice(0, 4).map((w) => (
@@ -534,7 +638,7 @@ export default function App() {
                                         const b = searchIndex.boothByCircle.get(w.circleId);
                                         if (b) locateBooth(b);
                                       }}
-                                      className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-200 hover:bg-sky-500/20 hover:text-sky-200 truncate max-w-[180px]"
+                                      className="rounded bg-white border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-700 hover:border-sky-400 hover:text-sky-700 truncate max-w-[180px] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                                       title={`${w.name} (${w.type})`}
                                     >
                                       {w.type ? `[${w.type}] ` : ''}
@@ -551,23 +655,25 @@ export default function App() {
                                   key={h}
                                   type="button"
                                   onClick={() => {
-                                    setActiveSectionRaw(section.raw);
+                                    setHallFilter('ALL');
+                                    setSelectedSectionIndices(new Set([index]));
+                                    setSelectedIpIds(new Set());
                                     setActiveHall(h);
                                     setMobilePane('map');
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-100 hover:bg-sky-500 hover:text-slate-950 transition"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-800 hover:bg-sky-600 hover:text-white transition dark:bg-slate-700 dark:text-slate-100 dark:hover:bg-sky-500 dark:hover:text-slate-950"
                                 >
                                   <MapPin className="h-3 w-3" />
-                                  进 {HALL_BY_KEY[h].shortLabel}({h}) 看精图
+                                  进 {HALL_BY_KEY[h].shortLabel}({h})
                                 </button>
                               ))}
                               <button
                                 type="button"
                                 onClick={() => addRepresentativeSectionStop(section)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300"
                               >
                                 <Plus className="h-3 w-3" />
-                                加专区中心进路线
+                                加专区进路线
                               </button>
                             </div>
                           </div>
@@ -578,7 +684,7 @@ export default function App() {
                     {/* 2. Matched Sampled Publications */}
                     {searchResults.works.length > 0 && (
                       <div className="space-y-2">
-                        <div className="text-xs font-bold text-emerald-300">
+                        <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
                           匹配代表刊物 / 制品（{searchResults.works.length}）
                         </div>
                         <div className="space-y-1.5">
@@ -587,23 +693,23 @@ export default function App() {
                               key={w.id}
                               type="button"
                               onClick={() => w.booth && locateBooth(w.booth)}
-                              className="w-full text-left rounded-xl border border-slate-800 bg-slate-950/75 p-2.5 hover:border-emerald-500/50 transition space-y-1"
+                              className="w-full text-left rounded-xl border border-slate-200 bg-white p-2.5 hover:border-emerald-400 transition space-y-1 shadow-xs dark:border-slate-700/80 dark:bg-slate-800/65"
                             >
                               <div className="flex items-start justify-between gap-2">
-                                <span className="text-xs font-bold text-white">{w.name}</span>
+                                <span className="text-xs font-bold text-slate-900 dark:text-white">{w.name}</span>
                                 {w.type && (
-                                  <span className="shrink-0 rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-300">
+                                  <span className="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
                                     {w.type}
                                   </span>
                                 )}
                               </div>
-                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                                 {w.booth && (
-                                  <span className="font-bold text-rose-300">
+                                  <span className="font-bold text-rose-700 dark:text-rose-300">
                                     {w.booth.c} ({HALL_BY_KEY[w.booth.h].shortLabel})
                                   </span>
                                 )}
-                                <span className="text-emerald-300/90">原作：{w.theme || w.section.ip}</span>
+                                <span className="text-emerald-700 dark:text-emerald-300/90">原作：{w.theme || w.section.ip}</span>
                                 {w.booth?.sn && <span className="truncate">摊名：{w.booth.sn}</span>}
                               </div>
                             </button>
@@ -615,7 +721,7 @@ export default function App() {
                     {/* 3. Matched Individual Booths */}
                     {searchResults.booths.length > 0 && (
                       <div className="space-y-2">
-                        <div className="text-xs font-bold text-rose-300">
+                        <div className="text-xs font-bold text-rose-700 dark:text-rose-300">
                           匹配具体铺位（展示前 {Math.min(60, searchResults.booths.length)} 摊，点击看完整刊物）
                         </div>
                         <div className="space-y-1.5">
@@ -624,7 +730,7 @@ export default function App() {
                             return (
                               <div
                                 key={booth.c}
-                                className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/75 p-2.5 hover:border-sky-500/50 transition"
+                                className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5 hover:border-sky-400 transition shadow-xs dark:border-slate-700/80 dark:bg-slate-800/70"
                               >
                                 <button
                                   type="button"
@@ -632,17 +738,17 @@ export default function App() {
                                   className="min-w-0 flex-1 text-left"
                                 >
                                   <div className="flex items-center gap-1.5">
-                                    <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-xs font-black text-rose-300">
+                                    <span className="rounded bg-rose-100 px-1.5 py-0.5 text-xs font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
                                       {booth.c}
                                     </span>
-                                    <span className="text-xs font-bold text-white truncate">
+                                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
                                       {booth.sn || booth.cn || booth.c}
                                     </span>
                                   </div>
-                                  <div className="mt-0.5 text-[11px] text-sky-300/90 truncate">
+                                  <div className="mt-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300/90 truncate">
                                     {section.ip}
                                   </div>
-                                  <div className="text-[10px] text-slate-400 truncate">
+                                  <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
                                     {translateBoothCode(booth.c, booth.h)}
                                   </div>
                                 </button>
@@ -651,8 +757,8 @@ export default function App() {
                                   onClick={() => toggleBoothInRoute(booth)}
                                   className={`shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-bold transition ${
                                     added
-                                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                                      : 'bg-slate-800 text-slate-200 hover:bg-sky-500 hover:text-slate-950'
+                                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/40'
+                                      : 'bg-slate-100 text-slate-700 hover:bg-sky-600 hover:text-white dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-sky-500 dark:hover:text-slate-950'
                                   }`}
                                 >
                                   {added ? '已在路线' : '+路线'}
@@ -667,9 +773,9 @@ export default function App() {
                     {searchResults.sections.length === 0 &&
                       searchResults.booths.length === 0 &&
                       searchResults.works.length === 0 && (
-                        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 text-center text-xs text-slate-400 space-y-1">
-                          <div className="font-semibold text-slate-200">没有找到「{query}」</div>
-                          <div>试试搜索原作中文简称（如 崩铁、方舟、鬼灭）、英文名，或切到「全馆」筛选。</div>
+                        <div className="rounded-xl border border-slate-200 bg-white p-5 text-center text-xs text-slate-500 space-y-1 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-400">
+                          <div className="font-semibold text-slate-800 dark:text-slate-200">没有找到「{query}」</div>
+                          <div>试试切到「全量 IP」按分类浏览，或切回「全馆」筛选。</div>
                         </div>
                       )}
                   </div>
@@ -703,7 +809,16 @@ export default function App() {
             )}
 
             {tab === 'jargon' && (
-              <JargonGlossary sections={sections} onPickSection={focusSectionOnMap} />
+              <JargonGlossary
+                sections={sections}
+                onPickSection={(sec, idx) => {
+                  setHallFilter('ALL');
+                  setSelectedSectionIndices(new Set([idx]));
+                  setSelectedIpIds(new Set());
+                  setActiveHall(sec.halls.length === 1 ? sec.halls[0] : null);
+                  setMobilePane('map');
+                }}
+              />
             )}
 
             {tab === 'activities' && (
@@ -721,7 +836,7 @@ export default function App() {
         <main
           className={`${
             mobilePane === 'map' ? 'flex' : 'hidden'
-          } md:flex relative flex-1 min-w-0 min-h-0 flex-col bg-[#080f1e]`}
+          } md:flex relative flex-1 min-w-0 min-h-0 flex-col bg-[#eef3f9] dark:bg-slate-900`}
         >
           {activeHall === null ? (
             <CloverMap
@@ -730,6 +845,7 @@ export default function App() {
               selectedBooth={selectedBooth}
               entryMode={entryMode}
               plannedRoute={plannedRoute}
+              theme={resolvedTheme}
               onSelectHall={(h) => setActiveHall(h)}
             />
           ) : (
@@ -743,6 +859,7 @@ export default function App() {
               selectedBooth={selectedBooth}
               plannedRoute={plannedRoute}
               focusRequest={focusRequest}
+              theme={resolvedTheme}
               onSelectBooth={(b) => setSelectedBooth(b)}
               onBackToOverview={() => setActiveHall(null)}
               onSwitchHall={(h) => setActiveHall(h)}
@@ -759,14 +876,84 @@ export default function App() {
               onClose={() => setSelectedBooth(null)}
               onToggleRoute={toggleBoothInRoute}
               onLocateOnMap={locateBooth}
-              onFilterSection={(raw) => {
-                setActiveSectionRaw(raw);
-                setQuery(raw);
+              onFilterSection={(si) => {
+                setHallFilter('ALL');
+                setSelectedSectionIndices(new Set([si]));
+                setSelectedIpIds(new Set());
               }}
             />
           )}
         </main>
       </div>
+
+      {/* Mobile Bottom Navigation Bar (safe-area aware, comfortable thumb reach on phones) */}
+      <nav className="grid grid-cols-4 border-t border-slate-200 bg-white/95 backdrop-blur md:hidden shrink-0 dark:border-slate-800 dark:bg-slate-900/95 pb-[env(safe-area-inset-bottom)]">
+        <button
+          type="button"
+          onClick={() => {
+            setTab('ips');
+            setMobilePane('panel');
+          }}
+          className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-bold ${
+            mobilePane === 'panel' && tab === 'ips'
+              ? 'text-sky-600 dark:text-sky-400'
+              : 'text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <Filter className="h-4 w-4" />
+          <span>全量IP</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setTab('search');
+            setMobilePane('panel');
+          }}
+          className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-bold ${
+            mobilePane === 'panel' && tab !== 'ips' && tab !== 'route'
+              ? 'text-sky-600 dark:text-sky-400'
+              : 'text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <Search className="h-4 w-4" />
+          <span>搜刊/黑话</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMobilePane('map')}
+          className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-bold ${
+            mobilePane === 'map'
+              ? 'text-sky-600 dark:text-sky-400'
+              : 'text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <MapIcon className="h-4 w-4" />
+          <span>地图</span>
+          {highlightBoothCodes.size > 0 && (
+            <span className="absolute top-1 right-4 rounded-full bg-amber-500 px-1.5 text-[9px] font-black text-white">
+              {highlightBoothCodes.size > 999 ? '999+' : highlightBoothCodes.size}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setTab('route');
+            setMobilePane('panel');
+          }}
+          className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-bold ${
+            mobilePane === 'panel' && tab === 'route'
+              ? 'text-sky-600 dark:text-sky-400'
+              : 'text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <Route className="h-4 w-4" />
+          <span>路线({routeStops.length})</span>
+        </button>
+      </nav>
     </div>
   );
 }

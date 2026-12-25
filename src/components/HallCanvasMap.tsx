@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, LocateFixed, Maximize2, Minus, Plus } from 'lucide-react';
 import type { CompactBooth, HallKey, ObstacleRect, PlannedRoute, SectionInfo, ServicePoint } from '../types';
+import type { ResolvedTheme } from '../lib/theme';
 import { CANVAS_H, CANVAS_W, getBoothRow, HALL_BY_KEY } from '../lib/venue';
 
 interface HallCanvasMapProps {
@@ -13,6 +14,7 @@ interface HallCanvasMapProps {
   selectedBooth: CompactBooth | null;
   plannedRoute: PlannedRoute;
   focusRequest: { boothCode: string; seq: number } | null;
+  theme: ResolvedTheme;
   onSelectBooth: (booth: CompactBooth) => void;
   onBackToOverview: () => void;
   onSwitchHall: (hall: HallKey) => void;
@@ -34,6 +36,7 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
   selectedBooth,
   plannedRoute,
   focusRequest,
+  theme,
   onSelectBooth,
   onBackToOverview,
   onSwitchHall,
@@ -42,16 +45,7 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
   const [view, setView] = useState<ViewState>({ scale: 0.3, offsetX: 0, offsetY: 0 });
-  const dragRef = useRef<{
-    active: boolean;
-    moved: boolean;
-    startX: number;
-    startY: number;
-    origOffsetX: number;
-    origOffsetY: number;
-    pinchDist: number;
-    origScale: number;
-  }>({
+  const dragRef = useRef({
     active: false,
     moved: false,
     startX: 0,
@@ -63,12 +57,12 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
   });
 
   const hallMeta = HALL_BY_KEY[hall];
+  const isDark = theme === 'dark';
 
   const hallBooths = useMemo(() => booths.filter((b) => b.h === hall), [booths, hall]);
   const hallObstacles = useMemo(() => obstacles.filter((o) => o.h === hall), [obstacles, hall]);
   const hallServices = useMemo(() => services.filter((s) => s.h === hall), [services, hall]);
 
-  // Compute bounding box of hall content for crisp auto-fit
   const bounds = useMemo(() => {
     let minX = Infinity;
     let minY = Infinity;
@@ -91,7 +85,6 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
     };
   }, [hallBooths]);
 
-  // Compute row centroids (e.g. A, B, 甲, 乙, 创) for clean readable aisle headers
   const rowLabels = useMemo(() => {
     const agg = new Map<string, { sumX: number; minY: number; count: number }>();
     for (const b of hallBooths) {
@@ -122,9 +115,9 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
     (w = size.w, h = size.h) => {
       const bw = bounds.maxX - bounds.minX;
       const bh = bounds.maxY - bounds.minY;
-      const scale = Math.min((w - 32) / bw, (h - 72) / bh);
+      const scale = Math.min((w - 32) / bw, (h - 86) / bh);
       const offsetX = (w - bw * scale) / 2 - bounds.minX * scale;
-      const offsetY = (h - bh * scale) / 2 - bounds.minY * scale + 12;
+      const offsetY = (h - bh * scale) / 2 - bounds.minY * scale + 16;
       setView({ scale, offsetX, offsetY });
     },
     [bounds, size.w, size.h]
@@ -144,7 +137,6 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
     [size.w, size.h]
   );
 
-  // Observe container resize
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -158,21 +150,18 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
     return () => obs.disconnect();
   }, []);
 
-  // Reset view when hall changes
   useEffect(() => {
     fitView(size.w, size.h);
   }, [hall, bounds, size.w, size.h, fitView]);
 
-  // Focus on requested booth
   useEffect(() => {
     if (!focusRequest) return;
     const b = hallBooths.find((x) => x.c === focusRequest.boothCode);
     if (b) {
-      centerOnPoint(b.x + b.w / 2, b.y + b.ht / 2, 1.8);
+      centerOnPoint(b.x + b.w / 2, b.y + b.ht / 2, 1.85);
     }
   }, [focusRequest, hallBooths, centerOnPoint]);
 
-  // Render Canvas at full devicePixelRatio sharpness
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -185,8 +174,19 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    // Background
-    ctx.fillStyle = '#080f1e';
+    // Theme-adaptive Canvas palette
+    const bgCanvas = isDark ? '#0f172a' : '#eef3f9';
+    const floorFill = isDark ? '#1e293b' : '#ffffff';
+    const floorStroke = isDark ? '#475569' : '#cbd5e1';
+    const gridColor = isDark ? 'rgba(148, 163, 184, 0.08)' : 'rgba(100, 116, 139, 0.1)';
+    const dimBoothFill = isDark ? '#334155' : '#cbd5e1';
+    const matchBoothFill = isDark ? '#facc15' : '#f59e0b';
+    const matchBoothStroke = isDark ? '#fef08a' : '#92400e';
+    const boothBorderDefault = isDark ? 'rgba(15, 23, 42, 0.72)' : 'rgba(255, 255, 255, 0.85)';
+    const rowBg = isDark ? 'rgba(15, 23, 42, 0.88)' : 'rgba(15, 23, 42, 0.82)';
+    const rowInk = '#f8fafc';
+
+    ctx.fillStyle = bgCanvas;
     ctx.fillRect(0, 0, size.w, size.h);
 
     ctx.translate(view.offsetX, view.offsetY);
@@ -199,14 +199,14 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
       else ctx.lineTo(x, y);
     });
     ctx.closePath();
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = floorFill;
     ctx.fill();
-    ctx.strokeStyle = '#334155';
+    ctx.strokeStyle = floorStroke;
     ctx.lineWidth = Math.max(2, 3 / view.scale);
     ctx.stroke();
 
     // Subtle aisle grid
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
+    ctx.strokeStyle = gridColor;
     ctx.lineWidth = 1 / view.scale;
     for (let gx = 900; gx <= 3500; gx += 100) {
       ctx.beginPath();
@@ -215,26 +215,32 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
       ctx.stroke();
     }
 
-    // Gateway entrance marker inside hall
+    // Gateway entrance marker
     const gw = hallMeta.gatewayLocal;
-    ctx.fillStyle = 'rgba(34, 197, 94, 0.2)';
+    ctx.fillStyle = isDark ? 'rgba(34, 197, 94, 0.22)' : 'rgba(22, 163, 74, 0.16)';
     ctx.beginPath();
     ctx.arc(gw.x, gw.y, 44, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#4ade80';
+    ctx.fillStyle = isDark ? '#4ade80' : '#15803d';
     ctx.font = `bold ${Math.max(12, 14 / view.scale)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText('馆间出入口', gw.x, gw.y + 4);
 
-    // Obstacles (pillars, changing rooms, cloakroom, galleries)
+    // Obstacles
     for (const o of hallObstacles) {
-      ctx.fillStyle = o.name ? 'rgba(139, 92, 246, 0.25)' : 'rgba(71, 85, 105, 0.42)';
-      ctx.strokeStyle = o.name ? '#a78bfa' : '#475569';
+      ctx.fillStyle = o.name
+        ? isDark
+          ? 'rgba(139, 92, 246, 0.28)'
+          : 'rgba(124, 58, 237, 0.14)'
+        : isDark
+        ? 'rgba(100, 116, 139, 0.4)'
+        : 'rgba(148, 163, 184, 0.35)';
+      ctx.strokeStyle = o.name ? '#7c3aed' : isDark ? '#64748b' : '#94a3b8';
       ctx.lineWidth = 1.2 / view.scale;
       ctx.fillRect(o.x, o.y, o.w, o.ht);
       ctx.strokeRect(o.x, o.y, o.w, o.ht);
       if (o.name) {
-        ctx.fillStyle = '#ddd6fe';
+        ctx.fillStyle = isDark ? '#ddd6fe' : '#5b21b6';
         ctx.font = `bold ${Math.min(26, Math.max(11, 13 / view.scale))}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -242,22 +248,28 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
       }
     }
 
-    // Service points (toilets, info desks)
+    // Service points
     for (const s of hallServices) {
       const isInfo = s.name.includes('咨询');
-      ctx.fillStyle = isInfo ? 'rgba(245, 158, 11, 0.25)' : 'rgba(56, 189, 248, 0.18)';
-      ctx.strokeStyle = isInfo ? '#f59e0b' : '#38bdf8';
+      ctx.fillStyle = isInfo
+        ? isDark
+          ? 'rgba(245, 158, 11, 0.26)'
+          : 'rgba(245, 158, 11, 0.18)'
+        : isDark
+        ? 'rgba(56, 189, 248, 0.2)'
+        : 'rgba(14, 165, 233, 0.15)';
+      ctx.strokeStyle = isInfo ? '#d97706' : '#0284c7';
       ctx.lineWidth = 1.2 / view.scale;
       ctx.fillRect(s.x, s.y, s.w, s.ht);
       ctx.strokeRect(s.x, s.y, s.w, s.ht);
-      ctx.fillStyle = isInfo ? '#fde68a' : '#bae6fd';
+      ctx.fillStyle = isInfo ? (isDark ? '#fde68a' : '#92400e') : isDark ? '#bae6fd' : '#0369a1';
       ctx.font = `bold ${Math.min(24, Math.max(10, 12 / view.scale))}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(isInfo ? '咨询台' : 'WC 洗手间', s.x + s.w / 2, s.y + s.ht / 2);
     }
 
-    // Draw all booths!
+    // Draw all booths
     const hasFilter = highlightBoothCodes.size > 0;
     const showCodeText = view.scale >= 1.15;
     const showShopText = view.scale >= 2.2;
@@ -267,17 +279,17 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
       const isMatch = highlightBoothCodes.has(b.c);
       const isSelected = selectedBooth?.c === b.c;
 
-      let fill = sec?.color || '#38bdf8';
-      let alpha = 0.72;
+      let fill = sec?.color || '#0ea5e9';
+      let alpha = isDark ? 0.78 : 0.85;
       if (hasFilter && !isMatch && !isSelected) {
-        fill = '#334155';
-        alpha = 0.28;
+        fill = dimBoothFill;
+        alpha = isDark ? 0.32 : 0.42;
       } else if (isMatch) {
-        fill = '#facc15';
-        alpha = 0.96;
+        fill = matchBoothFill;
+        alpha = 0.98;
       }
       if (isSelected) {
-        fill = '#f43f5e';
+        fill = '#e11d48';
         alpha = 1;
       }
 
@@ -287,8 +299,8 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
 
       ctx.globalAlpha = 1;
       if (isSelected || isMatch || view.scale >= 0.7) {
-        ctx.strokeStyle = isSelected ? '#ffffff' : isMatch ? '#fef08a' : 'rgba(15, 23, 42, 0.75)';
-        ctx.lineWidth = isSelected ? 2.5 / view.scale : isMatch ? 1.5 / view.scale : 0.7 / view.scale;
+        ctx.strokeStyle = isSelected ? '#ffffff' : isMatch ? matchBoothStroke : boothBorderDefault;
+        ctx.lineWidth = isSelected ? 2.6 / view.scale : isMatch ? 1.5 / view.scale : 0.75 / view.scale;
         ctx.strokeRect(b.x, b.y, b.w, b.ht);
       }
 
@@ -296,7 +308,7 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
         const minSide = Math.min(b.w, b.ht);
         const fontSize = Math.min(minSide * 0.62, 7.5);
         if (fontSize * view.scale >= 7.5) {
-          ctx.fillStyle = isMatch ? '#0f172a' : '#f8fafc';
+          ctx.fillStyle = isSelected ? '#ffffff' : isMatch ? '#0f172a' : '#0f172a';
           ctx.font = `bold ${fontSize}px sans-serif`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -310,17 +322,17 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
       }
     }
 
-    // Row headers (A, B, ..., 甲, 乙, 辛, 创)
+    // Row headers
     if (view.scale >= 0.26) {
       const fSize = Math.min(34, Math.max(11, 15 / view.scale));
       ctx.font = `800 ${fSize}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
       for (const rl of rowLabels) {
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.fillStyle = rowBg;
         const tw = ctx.measureText(rl.row).width + fSize * 0.8;
         ctx.fillRect(rl.x - tw / 2, rl.y - fSize * 1.15, tw, fSize * 1.25);
-        ctx.fillStyle = '#e2e8f0';
+        ctx.fillStyle = rowInk;
         ctx.fillText(rl.row, rl.x, rl.y);
       }
     }
@@ -332,7 +344,7 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
       for (const s of hallStops) {
         ctx.lineTo(s.x, s.y);
       }
-      ctx.strokeStyle = '#38bdf8';
+      ctx.strokeStyle = isDark ? '#38bdf8' : '#0284c7';
       ctx.lineWidth = Math.max(3, 5 / view.scale);
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
@@ -344,7 +356,7 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
         const r = Math.max(10, 14 / view.scale);
         ctx.beginPath();
         ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
-        ctx.fillStyle = s.done ? '#10b981' : '#0284c7';
+        ctx.fillStyle = s.done ? '#059669' : '#0284c7';
         ctx.fill();
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 2.5 / view.scale;
@@ -358,34 +370,37 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
       }
     }
 
-    // Selected booth pulsing ring
+    // Selected booth ring
     if (selectedBooth && selectedBooth.h === hall) {
       const cx = selectedBooth.x + selectedBooth.w / 2;
       const cy = selectedBooth.y + selectedBooth.ht / 2;
       ctx.beginPath();
       ctx.arc(cx, cy, Math.max(16, 20 / view.scale), 0, Math.PI * 2);
-      ctx.strokeStyle = '#fb7185';
+      ctx.strokeStyle = '#e11d48';
       ctx.lineWidth = 3 / view.scale;
       ctx.stroke();
     }
 
     ctx.restore();
-  }, [size, view, hall, hallMeta, hallBooths, hallObstacles, hallServices, sections, highlightBoothCodes, selectedBooth, rowLabels, hallStops]);
+  }, [size, view, hall, hallMeta, hallBooths, hallObstacles, hallServices, sections, highlightBoothCodes, selectedBooth, rowLabels, hallStops, isDark]);
 
-  const zoomAt = useCallback((factor: number, cx?: number, cy?: number) => {
-    setView((prev) => {
-      const nextScale = Math.max(0.18, Math.min(6, prev.scale * factor));
-      const px = cx ?? size.w / 2;
-      const py = cy ?? size.h / 2;
-      const wx = (px - prev.offsetX) / prev.scale;
-      const wy = (py - prev.offsetY) / prev.scale;
-      return {
-        scale: nextScale,
-        offsetX: px - wx * nextScale,
-        offsetY: py - wy * nextScale,
-      };
-    });
-  }, [size.w, size.h]);
+  const zoomAt = useCallback(
+    (factor: number, cx?: number, cy?: number) => {
+      setView((prev) => {
+        const nextScale = Math.max(0.18, Math.min(6, prev.scale * factor));
+        const px = cx ?? size.w / 2;
+        const py = cy ?? size.h / 2;
+        const wx = (px - prev.offsetX) / prev.scale;
+        const wy = (py - prev.offsetY) / prev.scale;
+        return {
+          scale: nextScale,
+          offsetX: px - wx * nextScale,
+          offsetY: py - wy * nextScale,
+        };
+      });
+    },
+    [size.w, size.h]
+  );
 
   const hitTestBooth = useCallback(
     (clientX: number, clientY: number) => {
@@ -395,14 +410,12 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
       const sy = clientY - rect.top;
       const wx = (sx - view.offsetX) / view.scale;
       const wy = (sy - view.offsetY) / view.scale;
-      const pad = Math.max(3, 8 / view.scale);
-      // Direct hit first
+      const pad = Math.max(4, 10 / view.scale);
       for (const b of hallBooths) {
         if (wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.ht) {
           return b;
         }
       }
-      // Slight touch tolerance
       let best: CompactBooth | null = null;
       let bestD = pad;
       for (const b of hallBooths) {
@@ -536,19 +549,22 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
   const hallOrder: HallKey[] = ['壹', '贰', '叁', '肆', '伍', '陆', '捌'];
 
   return (
-    <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-[#080f1e] touch-none select-none">
+    <div
+      ref={containerRef}
+      className="relative h-full w-full overflow-hidden bg-[#eef3f9] dark:bg-slate-900 touch-none select-none transition-colors"
+    >
       {/* Top Hall Switch Bar */}
       <div className="absolute left-3 right-3 top-3 z-10 flex flex-wrap items-center gap-1.5 pointer-events-none">
         <button
           type="button"
           onClick={onBackToOverview}
-          className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/95 px-2.5 py-1.5 text-xs font-semibold text-slate-100 shadow hover:border-sky-400 hover:text-sky-300"
+          className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white/95 px-3 py-1.5 text-xs font-bold text-slate-800 shadow-sm hover:border-sky-500 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-100 dark:hover:border-sky-400"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           四叶草全图
         </button>
 
-        <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/90 p-1 shadow backdrop-blur overflow-x-auto max-w-full">
+        <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-slate-300/90 bg-white/95 p-1 shadow-sm backdrop-blur overflow-x-auto max-w-full dark:border-slate-700/80 dark:bg-slate-800/95">
           {hallOrder.map((hk) => {
             const hm = HALL_BY_KEY[hk];
             const active = hk === hall;
@@ -557,10 +573,10 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
                 key={hk}
                 type="button"
                 onClick={() => onSwitchHall(hk)}
-                className={`rounded-md px-2 py-1 text-xs font-semibold whitespace-nowrap transition ${
+                className={`rounded-lg px-2 py-1 text-xs font-bold whitespace-nowrap transition ${
                   active
-                    ? 'bg-sky-500 text-slate-950 shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    ? 'bg-sky-600 text-white shadow-xs dark:bg-sky-500 dark:text-slate-950'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white'
                 }`}
               >
                 {hm.shortLabel}
@@ -571,7 +587,6 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
         </div>
       </div>
 
-      {/* Interactive HiDPI Canvas */}
       <canvas
         ref={canvasRef}
         style={{ width: size.w, height: size.h }}
@@ -588,12 +603,12 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
         onTouchEnd={handleTouchEnd}
       />
 
-      {/* Right Zoom Controls */}
-      <div className="absolute bottom-14 right-3 z-10 flex flex-col gap-1.5">
+      {/* Right Zoom Controls (44px touch-friendly on phone & iPad) */}
+      <div className="absolute bottom-16 right-3 z-10 flex flex-col gap-1.5">
         <button
           type="button"
           onClick={() => zoomAt(1.35)}
-          className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900/90 text-slate-200 shadow hover:border-sky-400 hover:text-sky-300"
+          className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-300 bg-white/95 text-slate-700 shadow-md hover:border-sky-500 hover:text-sky-600 dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200 dark:hover:border-sky-400"
           title="放大"
         >
           <Plus className="h-4 w-4" />
@@ -601,7 +616,7 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
         <button
           type="button"
           onClick={() => zoomAt(1 / 1.35)}
-          className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900/90 text-slate-200 shadow hover:border-sky-400 hover:text-sky-300"
+          className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-300 bg-white/95 text-slate-700 shadow-md hover:border-sky-500 hover:text-sky-600 dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200 dark:hover:border-sky-400"
           title="缩小"
         >
           <Minus className="h-4 w-4" />
@@ -609,7 +624,7 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
         <button
           type="button"
           onClick={() => fitView()}
-          className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900/90 text-slate-200 shadow hover:border-sky-400 hover:text-sky-300"
+          className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-300 bg-white/95 text-slate-700 shadow-md hover:border-sky-500 hover:text-sky-600 dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-200 dark:hover:border-sky-400"
           title="适配全馆"
         >
           <Maximize2 className="h-4 w-4" />
@@ -618,7 +633,7 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
           <button
             type="button"
             onClick={() => centerOnPoint(selectedBooth.x + selectedBooth.w / 2, selectedBooth.y + selectedBooth.ht / 2, 2.0)}
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-rose-500/70 bg-rose-950/90 text-rose-200 shadow hover:bg-rose-900"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-rose-400 bg-rose-600 text-white shadow-md hover:bg-rose-700"
             title="定位到已选摊位"
           >
             <LocateFixed className="h-4 w-4" />
@@ -627,10 +642,9 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
       </div>
 
       {/* Bottom Legend Bar */}
-      <div className="pointer-events-none absolute bottom-3 left-3 right-14 z-10 flex flex-wrap items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/88 px-3 py-1.5 text-[11px] text-slate-300 backdrop-blur">
-        <span className="font-semibold text-white">{hallMeta.fullLabel}</span>
-        <span className="text-slate-400">{hallBooths.length} 摊 · {hallMeta.highlights}</span>
-        <span className="ml-auto hidden sm:inline text-slate-400">滚轮/双指缩放 · 点击任意摊位看黑话翻译与真实刊物</span>
+      <div className="pointer-events-none absolute bottom-3 left-3 right-16 z-10 flex flex-wrap items-center gap-2 rounded-xl border border-slate-300/90 bg-white/92 px-3 py-1.5 text-[11px] text-slate-700 shadow-sm backdrop-blur dark:border-slate-700/80 dark:bg-slate-800/92 dark:text-slate-200">
+        <span className="font-bold text-slate-900 dark:text-white">{hallMeta.fullLabel}</span>
+        <span className="text-slate-500 dark:text-slate-400 truncate">{hallBooths.length} 摊 · {hallMeta.highlights}</span>
       </div>
     </div>
   );
