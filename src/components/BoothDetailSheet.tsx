@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   ExternalLink,
+  Eye,
   Gift,
   Loader2,
   MapPin,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { ActivityItem, CompactBooth, LiveWork, SectionInfo } from '../types';
 import { HALL_BY_KEY, translateBoothCode } from '../lib/venue';
+import { WorkDetailModal } from './WorkDetailModal';
 
 interface BoothDetailSheetProps {
   booth: CompactBooth;
@@ -43,6 +45,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   const [totalWorks, setTotalWorks] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [workFilter, setWorkFilter] = useState('');
+  const [previewWork, setPreviewWork] = useState<LiveWork | null>(null);
 
   const hallMeta = HALL_BY_KEY[booth.h];
   const plainPos = translateBoothCode(booth.c, booth.h);
@@ -320,27 +323,39 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
           ) : (
             <div className="space-y-2">
               {filteredWorks.map((w) => (
-                <a
+                <button
                   key={w.id || w.name}
-                  href={w.cppUrl || `https://www.allcpp.cn/c/${booth.cid}.do`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex gap-2.5 rounded-xl border border-slate-200 bg-white p-2.5 hover:border-sky-400 transition dark:border-slate-800 dark:bg-slate-800/70 dark:hover:border-sky-500/50"
+                  type="button"
+                  onClick={() => setPreviewWork(w)}
+                  className="w-full text-left flex gap-3 rounded-xl border border-slate-200 bg-white p-2.5 hover:border-sky-400 hover:shadow-xs transition dark:border-slate-800 dark:bg-slate-800/70 dark:hover:border-sky-500/60"
                 >
                   {w.cover ? (
-                    <img
-                      src={w.cover}
-                      alt={w.name}
-                      loading="lazy"
-                      className="h-16 w-14 shrink-0 rounded-lg object-cover bg-slate-100 dark:bg-slate-700"
-                    />
+                    <div className="relative h-22 w-16 shrink-0 overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-700">
+                      <img
+                        src={w.cover}
+                        alt={w.name}
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                      <span className="absolute bottom-1 right-1 rounded bg-slate-900/75 px-1 py-0.5 text-[9px] font-bold text-white inline-flex items-center gap-0.5">
+                        <Eye className="h-2.5 w-2.5" />
+                        大图
+                      </span>
+                    </div>
                   ) : (
-                    <div className="flex h-16 w-14 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[10px] text-slate-400 dark:bg-slate-700">
+                    <div className="flex h-22 w-16 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[10px] text-slate-400 dark:bg-slate-700">
                       无封面
                     </div>
                   )}
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100 line-clamp-2">{w.name}</div>
+                    <div className="flex items-start justify-between gap-1.5">
+                      <div className="text-xs font-bold text-slate-900 dark:text-slate-100 line-clamp-2">
+                        {w.name}
+                      </div>
+                      <span className="shrink-0 rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                        预览
+                      </span>
+                    </div>
                     <div className="flex flex-wrap gap-1">
                       {w.type && (
                         <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
@@ -352,22 +367,39 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
                           原作：{w.theme}
                         </span>
                       )}
+                      {w.authors.length > 0 && (
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-700 dark:text-slate-300 truncate max-w-[110px]">
+                          {w.authors[0]}
+                        </span>
+                      )}
                     </div>
-                    {w.tags.length > 0 && (
+                    {w.intro ? (
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2 leading-snug">
+                        {w.intro}
+                      </p>
+                    ) : w.tags.length > 0 ? (
                       <div className="truncate text-[10px] text-slate-500 dark:text-slate-400">
                         #{w.tags.slice(0, 5).join(' #')}
                       </div>
-                    )}
+                    ) : null}
                   </div>
-                </a>
+                </button>
               ))}
               <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                数据说明：以上刊物来自 CPP 公开接口 `allBenZi.do`（该社团历次及本届参展记录；CP33 精确分展接口需实名登录，现场现货与价格请以摊主为准）。
+                点击任意刊物可直接站内看高清封面、全部试阅大图、尺寸/页数/价格与完整简介，无需跳转 CPP。
               </p>
             </div>
           )}
         </div>
       </div>
+
+      {previewWork && (
+        <WorkDetailModal
+          work={previewWork}
+          boothLabel={`${booth.c} · ${booth.sn || booth.cn || hallMeta.shortLabel}`}
+          onClose={() => setPreviewWork(null)}
+        />
+      )}
     </div>
   );
 };

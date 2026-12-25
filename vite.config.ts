@@ -17,6 +17,15 @@ export default defineConfig({
           return `/mobilepage/circle/allBenZi.do?circle_id=${encodeURIComponent(circleId)}&sub_event_id=8244&page=${encodeURIComponent(page)}&pageSize=${encodeURIComponent(pageSize)}`;
         },
       },
+      '/api/work-detail': {
+        target: 'https://www.allcpp.cn',
+        changeOrigin: true,
+        rewrite: (path) => {
+          const url = new URL(path, 'http://localhost');
+          const id = url.searchParams.get('id') || '';
+          return `/allcpp/djs/detail.do?doujinshiID=${encodeURIComponent(id)}`;
+        },
+      },
     },
   },
   build: {

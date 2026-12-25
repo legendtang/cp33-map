@@ -523,10 +523,109 @@ def translate_section(raw: str, gt_entry: dict, count: int, halls: list):
     }
 
 
+def normalize_unlabeled_theme(raw_theme: str) -> tuple[str, str, str]:
+    """Map an unlabeled booth's verified CPP themeAlias -> (canonical_ip, cat, extra_note)"""
+    t = raw_theme.strip()
+    tl = t.lower()
+    # Direct merges into existing major IPs
+    MERGE_MAP = {
+        "原创": ("原创 100% / OC（原创角色）", "原创", "官方未标专区 · CPP实测为原创作品"),
+        "明日方舟": ("明日方舟（Arknights）", "游戏", "官方未标专区 · CPP实测为明日方舟"),
+        "原神": ("原神（米哈游）", "游戏", "官方未标专区 · CPP实测为原神"),
+        "崩坏星穹铁道": ("崩坏：星穹铁道（米哈游）", "游戏", "官方未标专区 · CPP实测为崩坏：星穹铁道"),
+        "崩坏：星穹铁道": ("崩坏：星穹铁道（米哈游）", "游戏", "官方未标专区 · CPP实测为崩坏：星穹铁道"),
+        "绝区零": ("绝区零（米哈游）", "游戏", "官方未标专区 · CPP实测为绝区零"),
+        "鬼灭之刃": ("鬼灭之刃（Demon Slayer）", "日漫", "官方未标专区 · CPP实测为鬼灭之刃"),
+        "海贼王": ("海贼王 / 航海王（One Piece）", "日漫", "官方未标专区 · CPP实测为海贼王"),
+        "最终幻想14": ("最终幻想（FF14 / FF7 等）", "游戏", "官方未标专区 · CPP实测为最终幻想14"),
+        "最终幻想7": ("最终幻想（FF14 / FF7 等）", "游戏", "官方未标专区 · CPP实测为最终幻想7"),
+        "逆转裁判": ("逆转裁判 / 大逆转裁判", "游戏", "官方未标专区 · CPP实测为逆转裁判"),
+        "一人之下": ("一人之下", "国创/漫画", "官方未标专区 · CPP实测为一人之下"),
+        "记忆管理局": ("记忆管理局", "国创/漫画", "官方未标专区 · CPP实测为记忆管理局"),
+        "百日战纪": ("小高和刚作品（弹丸论破 / 百日战纪）", "游戏", "官方未标专区 · CPP实测为百日战纪"),
+        "fkmt": ("福本伸行作品（赌博默示录 / 斗牌传说 FKMT）", "日漫", "官方未标专区 · CPP实测为 FKMT（福本伸行）"),
+        "学院偶像大师": ("学园偶像大师", "游戏", "官方未标专区 · CPP实测为学园偶像大师"),
+        "学园偶像大师": ("学园偶像大师", "游戏", "官方未标专区 · CPP实测为学园偶像大师"),
+        "葬送的芙莉莲": ("葬送的芙莉莲", "日漫", "官方未标专区 · CPP实测为葬送的芙莉莲"),
+        "灵能百分百": ("灵能百分百（路人超能100）", "日漫", "官方未标专区 · CPP实测为灵能百分百"),
+        "电锯人": ("电锯人（Chainsaw Man）", "日漫", "官方未标专区 · CPP实测为电锯人"),
+        "魔法少女小圆": ("魔法少女小圆", "日漫", "官方未标专区 · CPP实测为魔法少女小圆"),
+        "齐木楠雄的灾难": ("齐木楠雄的灾难", "日漫", "官方未标专区 · CPP实测为齐木楠雄的灾难"),
+        "忍者乱太郎": ("忍者乱太郎", "日漫", "官方未标专区 · CPP实测为忍者乱太郎"),
+        "樱兰高校男公关部": ("樱兰高校男公关部", "日漫", "官方未标专区 · CPP实测为樱兰高校男公关部"),
+        "跃动青春": ("跃动青春", "日漫", "官方未标专区 · CPP实测为跃动青春"),
+        "神乐钵": ("神乐钵", "日漫", "官方未标专区 · CPP实测为神乐钵"),
+        "物华弥新": ("物华弥新", "游戏", "官方未标专区 · CPP实测为物华弥新"),
+        "18trip": ("18TRIP（旅途18）", "游戏", "官方未标专区 · CPP实测为 18TRIP"),
+        "碧蓝幻想": ("碧蓝幻想（GBF）", "游戏", "官方未标专区 · CPP实测为碧蓝幻想"),
+        "世界之外": ("世界之外", "游戏", "官方未标专区 · CPP实测为世界之外"),
+        "白荆回廊": ("白荆回廊", "游戏", "官方未标专区 · CPP实测为白荆回廊"),
+        "魔卡少女樱": ("魔卡少女樱（百变小樱）", "日漫", "官方未标专区 · CPP实测为魔卡少女樱"),
+        "药屋少女的呢喃": ("药屋少女的呢喃", "日漫", "官方未标专区 · CPP实测为药屋少女的呢喃"),
+        "催眠麦克风": ("催眠麦克风（Hypnosis Mic）", "音乐/虚拟歌手", "官方未标专区 · CPP实测为催眠麦克风"),
+        "道诡异仙": ("道诡异仙", "小说/国创", "官方未标专区 · CPP实测为道诡异仙"),
+        "命运石之门": ("命运石之门（Steins;Gate）", "游戏", "官方未标专区 · CPP实测为命运石之门"),
+        "冰上的尤里": ("冰上的尤里（YOI）", "日漫", "官方未标专区 · CPP实测为冰上的尤里"),
+        "机动战士高达": ("机动战士高达（Gundam）", "日漫", "官方未标专区 · CPP实测为机动战士高达"),
+        "高达seed": ("机动战士高达（Gundam）", "日漫", "官方未标专区 · CPP实测为高达SEED"),
+        "miu404": ("MIU404（日剧）", "欧美/影视", "官方未标专区 · CPP实测为日剧 MIU404"),
+        "无头骑士异闻录": ("无头骑士异闻录（DRRR!!）", "日漫", "官方未标专区 · CPP实测为无头骑士异闻录"),
+        "吊带袜天使": ("吊带袜天使（PSG）", "日漫", "官方未标专区 · CPP实测为吊带袜天使"),
+        "虹猫蓝兔七侠传": ("虹猫蓝兔七侠传", "国创/动画", "官方未标专区 · CPP实测为虹猫蓝兔七侠传"),
+        "查理九世": ("查理九世", "小说/国创", "官方未标专区 · CPP实测为查理九世"),
+    }
+    if t in MERGE_MAP:
+        return MERGE_MAP[t]
+    if tl in MERGE_MAP:
+        return MERGE_MAP[tl]
+    if t in PREFIX_DICT:
+        ip, cat, _, _ = PREFIX_DICT[t]
+        return (ip, cat, f"官方未标专区 · CPP实测为《{t}》")
+    return (t, "同人专区", f"官方未标专区 · CPP实测主原作：{t}")
+
+
 def main():
     booths_raw, obstacles_raw, services_raw = parse_cp33_bundle()
     activities = parse_activities()
     gt = json.load(open(f"{SCRATCH}/section_ground_truth.json"))
+    uv_path = f"{SCRATCH}/unlabeled_verified.json"
+    uv = json.load(open(uv_path)) if os.path.exists(uv_path) else {}
+
+    # Reclassify unlabeled booths using 100% verified CPP circle works!
+    resolved_sections_meta = {}
+    enriched_booths = []
+    reclassified_count = 0
+    for b in booths_raw:
+        b = list(b)
+        sec = b[9] if len(b) > 9 else ""
+        cid = b[6] if len(b) > 6 and b[6] else ""
+        if not sec and cid and cid in uv and uv[cid].get("themes"):
+            top_theme = uv[cid]["themes"][0][0]
+            canon_ip, cat, note = normalize_unlabeled_theme(top_theme)
+            vsec = f"CPP实测-{canon_ip}"
+            if len(b) <= 9:
+                while len(b) < 10:
+                    b.append("")
+            b[9] = vsec
+            reclassified_count += 1
+            meta = resolved_sections_meta.setdefault(vsec, {
+                "ip": canon_ip,
+                "cat": cat,
+                "plain": note,
+                "themes": Counter(),
+                "tags": Counter(),
+                "samples": [],
+            })
+            for th, cnt in uv[cid].get("themes", []):
+                meta["themes"][th] += cnt
+            for tg, cnt in uv[cid].get("tags", []):
+                meta["tags"][tg] += cnt
+            for smp in uv[cid].get("samples", []):
+                if len(meta["samples"]) < 5:
+                    meta["samples"].append(smp)
+        enriched_booths.append(b)
+
+    booths_raw = enriched_booths
 
     # Aggregate section metadata
     sec_counts = Counter()
@@ -544,7 +643,28 @@ def main():
     sections = []
     for sec in sec_order:
         halls = [h for h in hall_order if h in sec_halls[sec]]
-        sections.append(translate_section(sec, gt.get(sec) or {}, sec_counts[sec], halls))
+        if sec in resolved_sections_meta:
+            m = resolved_sections_meta[sec]
+            v_themes = [t for t, _ in m["themes"].most_common(5)]
+            v_tags = [t for t, _ in m["tags"].most_common(8)]
+            aliases = list(dict.fromkeys([m["ip"]] + v_themes + v_tags))[:16]
+            sections.append({
+                "raw": sec,
+                "ip": m["ip"],
+                "plain": m["plain"],
+                "aliases": aliases,
+                "cat": m["cat"],
+                "verifiedThemes": v_themes,
+                "verifiedTags": v_tags,
+                "samples": m["samples"][:5],
+                "count": sec_counts[sec],
+                "halls": halls,
+                "color": color_for_ip(m["ip"]),
+                "verified": True,
+            })
+        else:
+            sections.append(translate_section(sec, gt.get(sec) or {}, sec_counts[sec], halls))
+    print(f"Reclassified {reclassified_count} previously unlabeled booths via CPP verified themes; remaining unlabeled: {sec_counts.get('', 0)}")
 
     # Build compact booths (scaled by C=0.5 matching official booth_map.js)
     C = 0.5
