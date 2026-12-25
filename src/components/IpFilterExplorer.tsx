@@ -357,6 +357,7 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
                     type="button"
                     onClick={() => onToggleIp(group.id)}
                     aria-label={`选择筛选 ${group.ip}`}
+                    aria-pressed={isChecked}
                     className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition ${
                       isChecked
                         ? 'border-sky-600 bg-sky-600 text-white dark:border-sky-400 dark:bg-sky-400 dark:text-slate-950'
@@ -472,6 +473,8 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
                             <button
                               type="button"
                               onClick={() => onToggleSection(index)}
+                              aria-label={`选择筛选专区 ${section.raw || section.ip}`}
+                              aria-pressed={secChecked}
                               className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                                 secChecked
                                   ? 'border-amber-500 bg-amber-500 text-white dark:text-slate-950'

@@ -57,7 +57,7 @@ export const ActivitiesPanel: React.FC<ActivitiesPanelProps> = ({
             onClick={() => setKind(t.k as any)}
             className={`rounded-lg py-1.5 transition ${
               kind === t.k
-                ? 'bg-amber-500 text-white shadow-xs dark:bg-amber-400 dark:text-slate-950'
+                ? 'bg-amber-400 text-slate-950 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
             }`}
           >

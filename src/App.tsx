@@ -303,6 +303,13 @@ export default function App() {
     setSelectedIpIds(new Set());
     setSelectedSectionIndices(new Set());
     setQuery('');
+    setHallFilter('ALL');
+  }, []);
+
+  const updateSearchQuery = useCallback((value: string) => {
+    setQuery(value);
+    setSelectedIpIds(new Set());
+    setSelectedSectionIndices(new Set());
   }, []);
 
   const locateBooth = useCallback((booth: CompactBooth) => {
@@ -477,20 +484,14 @@ export default function App() {
                     ref={searchInputRef}
                     type="text"
                     value={query}
-                    onChange={(e) => {
-                      setQuery(e.target.value);
-                      if (e.target.value.trim()) {
-                        setSelectedIpIds(new Set());
-                        setSelectedSectionIndices(new Set());
-                      }
-                    }}
+                    onChange={(e) => updateSearchQuery(e.target.value)}
                     placeholder="搜真实IP、黑话、刊物名、摊名、社团或 8馆辛78..."
                     className="w-full rounded-xl border border-slate-300 bg-white pl-9 pr-9 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-white dark:placeholder:text-slate-500"
                   />
                   {query && (
                     <button
                       type="button"
-                      onClick={() => setQuery('')}
+                      onClick={() => updateSearchQuery('')}
                       className="absolute right-2.5 top-2 rounded p-0.5 text-slate-400 hover:text-slate-800 dark:hover:text-white"
                       aria-label="清空搜索"
                     >
@@ -538,7 +539,7 @@ export default function App() {
                           <button
                             key={chip.label}
                             type="button"
-                            onClick={() => setQuery(chip.query)}
+                            onClick={() => updateSearchQuery(chip.query)}
                             className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-sky-500 hover:text-sky-700 transition dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-sky-400"
                           >
                             {chip.label}
@@ -654,6 +655,7 @@ export default function App() {
                                   key={h}
                                   type="button"
                                   onClick={() => {
+                                    setHallFilter('ALL');
                                     setSelectedSectionIndices(new Set([index]));
                                     setSelectedIpIds(new Set());
                                     setActiveHall(h);
@@ -810,6 +812,7 @@ export default function App() {
               <JargonGlossary
                 sections={sections}
                 onPickSection={(sec, idx) => {
+                  setHallFilter('ALL');
                   setSelectedSectionIndices(new Set([idx]));
                   setSelectedIpIds(new Set());
                   setActiveHall(sec.halls.length === 1 ? sec.halls[0] : null);
@@ -874,6 +877,7 @@ export default function App() {
               onToggleRoute={toggleBoothInRoute}
               onLocateOnMap={locateBooth}
               onFilterSection={(si) => {
+                setHallFilter('ALL');
                 setSelectedSectionIndices(new Set([si]));
                 setSelectedIpIds(new Set());
               }}
