@@ -1,0 +1,51 @@
+name: PR Check & Verification
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck frontend & build
+        run: pnpm run build
+
+      - name: Typecheck Cloudflare Pages Functions
+        run: pnpm exec tsc -p functions/tsconfig.json
+
+      - name: Validate CP33 static datasets
+        run: |
+          node -e '
+            const fs = require("fs");
+            const sections = JSON.parse(fs.readFileSync("public/data/sections.json", "utf8"));
+            const booths = JSON.parse(fs.readFileSync("public/data/booths.json", "utf8"));
+            const extra = JSON.parse(fs.readFileSync("public/data/venue-extra.json", "utf8"));
+            if (sections.length < 500) throw new Error("Unexpected sections count: " + sections.length);
+            if (booths.length < 10000) throw new Error("Unexpected booths count: " + booths.length);
+            if (!Array.isArray(extra.activities) || extra.activities.length < 100) throw new Error("Unexpected activities");
+            console.log(`Dataset OK: ${sections.length} sections, ${booths.length} booths, ${extra.activities.length} activities`);
+          '

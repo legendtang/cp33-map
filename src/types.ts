@@ -1,0 +1,147 @@
+export type HallKey = '壹' | '贰' | '叁' | '肆' | '伍' | '陆' | '捌';
+
+export type EntryTicketMode = 'regular' | 'vip' | 'coser';
+
+export interface CompactBooth {
+  /** Booth code, e.g. 捌辛78, 创001, CPS45 */
+  c: string;
+  /** Hall key, e.g. 捌 */
+  h: HallKey;
+  /** Scaled x coordinate (0..3864) */
+  x: number;
+  /** Scaled y coordinate (0..1849.5) */
+  y: number;
+  /** Scaled width */
+  w: number;
+  /** Scaled height */
+  ht: number;
+  /** CPP circle ID */
+  cid: string;
+  /** Circle name (社团名) */
+  cn: string;
+  /** Shop / booth display name (摊名) */
+  sn: string;
+  /** Section ID index into sections array */
+  si: number;
+  /** 1 = commercial booth (CP*), 0 = doujin/creator booth */
+  com?: 1;
+}
+
+export interface SampleWork {
+  id: number;
+  name: string;
+  type: string;
+  theme: string;
+  tag: string;
+  circleId: string;
+}
+
+export interface SectionInfo {
+  /** Exact raw businessSectionName from CP33 official map */
+  raw: string;
+  /** Plain-Chinese understandable IP / fandom name */
+  ip: string;
+  /** Plain-Chinese explanation of sub-street / CP / jargon */
+  plain: string;
+  /** Search aliases (English, abbreviations, character names, nicknames) */
+  aliases: string[];
+  /** Category tag, e.g. 游戏 / 动漫 / 小说 / 欧美 / 特摄 / 原创 / 企划 / 综合 */
+  cat: string;
+  /** Verified themes observed from CPP allBenZi.do sampling */
+  verifiedThemes: string[];
+  /** Verified tags observed from CPP allBenZi.do sampling */
+  verifiedTags: string[];
+  /** Representative publications sampled from CPP */
+  samples: SampleWork[];
+  /** Booth count in CP33 */
+  count: number;
+  /** Hall keys where this section appears */
+  halls: HallKey[];
+  /** Accent hex color for map rendering */
+  color: string;
+  /** Whether translation was verified via CPP API or curated dictionary */
+  verified: boolean;
+}
+
+export interface ServicePoint {
+  h: HallKey;
+  x: number;
+  y: number;
+  w: number;
+  ht: number;
+  name: string;
+}
+
+export interface ObstacleRect {
+  h: HallKey;
+  x: number;
+  y: number;
+  w: number;
+  ht: number;
+  name?: string;
+}
+
+export interface ActivityItem {
+  kind: 'enterpriseStamp' | 'doujinStamp' | 'postage';
+  title: string;
+  booths: string[];
+  condition: string;
+  reward?: string;
+  extra?: string;
+}
+
+export interface LiveWork {
+  id: number;
+  name: string;
+  type: string;
+  theme: string;
+  tags: string[];
+  intro: string;
+  cover: string;
+  saleStatus: number | null;
+  authors: string[];
+  cppUrl: string;
+}
+
+export interface RouteStop {
+  id: string;
+  boothCode: string;
+  hall: HallKey;
+  shopName: string;
+  circleName: string;
+  sectionRaw: string;
+  sectionPlain: string;
+  ip: string;
+  x: number;
+  y: number;
+  done: boolean;
+}
+
+export interface PlannedLeg {
+  fromLabel: string;
+  toLabel: string;
+  fromHall: HallKey | 'ENTRY';
+  toHall: HallKey;
+  distanceMeters: number;
+  minutes: number;
+  sameHall: boolean;
+  globalPoints: Array<{ x: number; y: number }>;
+  hallPoints?: Array<{ x: number; y: number }>;
+  hint: string;
+}
+
+export interface PlannedRoute {
+  entryMode: EntryTicketMode;
+  orderedStops: RouteStop[];
+  legs: PlannedLeg[];
+  totalMeters: number;
+  totalMinutes: number;
+  hallSequence: HallKey[];
+}
+
+export interface JargonTerm {
+  term: string;
+  meaning: string;
+  category: '展馆与摊位号' | '刊物与周边' | '买本与社团' | 'CP与街道黑话' | '入场与现场';
+  example?: string;
+}
