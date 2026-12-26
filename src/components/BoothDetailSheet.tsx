@@ -1,9 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BookmarkCheck,
+  BookmarkPlus,
   BookOpen,
   ExternalLink,
   Eye,
   Gift,
+  LayoutGrid,
+  List,
   Loader2,
   MapPin,
   Plus,
@@ -64,6 +68,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   const [totalWorks, setTotalWorks] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [workFilter, setWorkFilter] = useState('');
+  const [worksViewMode, setWorksViewMode] = useState<'grid' | 'list'>('grid');
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewWorkIdx, setPreviewWorkIdx] = useState(0);
 
@@ -321,7 +326,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
 
         {/* Real-time CPP Publications */}
         <div className="space-y-2 pt-1">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-slate-100">
               <BookOpen className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
               社团刊物 / 制品清单
@@ -331,17 +336,47 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
                 </span>
               )}
             </div>
-            {booth.cid && (
-              <a
-                href={`https://www.allcpp.cn/c/${booth.cid}.do`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-600 hover:underline dark:text-sky-400"
-              >
-                CPP社团页
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            )}
+            <div className="flex items-center gap-1.5">
+              {filteredWorks.length > 0 && (
+                <div className="inline-flex rounded-lg border border-slate-200 bg-white overflow-hidden dark:border-slate-700 dark:bg-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setWorksViewMode('grid')}
+                    className={`inline-flex items-center gap-0.5 px-2 py-0.5 text-[10px] font-bold ${
+                      worksViewMode === 'grid'
+                        ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <LayoutGrid className="h-3 w-3" />
+                    首图
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWorksViewMode('list')}
+                    className={`inline-flex items-center gap-0.5 px-2 py-0.5 text-[10px] font-bold ${
+                      worksViewMode === 'list'
+                        ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <List className="h-3 w-3" />
+                    列表
+                  </button>
+                </div>
+              )}
+              {booth.cid && (
+                <a
+                  href={`https://www.allcpp.cn/c/${booth.cid}.do`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-0.5 text-[11px] font-medium text-sky-600 hover:underline dark:text-sky-400"
+                >
+                  CPP
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
           </div>
 
           {works.length > 4 && (
@@ -373,6 +408,99 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
           ) : filteredWorks.length === 0 ? (
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
               {works.length === 0 ? '该社团在 CPP 暂未公开登记刊物，可能为现场摊宣或寄售摊。' : '没有匹配的摊内刊物。'}
+            </div>
+          ) : worksViewMode === 'grid' ? (
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                {filteredWorks.map((w, idx) => {
+                  const saved = Boolean(inRoute && w.name && wantedWorks.includes(w.name));
+                  return (
+                    <div
+                      key={w.id || w.name}
+                      className={`group flex flex-col overflow-hidden rounded-xl border bg-white transition shadow-xs hover:border-sky-400 hover:shadow-sm dark:bg-slate-800/80 ${
+                        saved
+                          ? 'border-emerald-400 ring-1 ring-emerald-400/40 dark:border-emerald-500/70'
+                          : 'border-slate-200 dark:border-slate-700/80'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreviewWorkIdx(idx);
+                          setPreviewOpen(true);
+                        }}
+                        className="relative w-full aspect-[3/4] overflow-hidden bg-slate-100 text-left dark:bg-slate-900 focus:outline-none"
+                        title={`点击看「${w.name}」大图与完整简介`}
+                      >
+                        {w.cover ? (
+                          <img
+                            src={w.cover}
+                            alt={w.name}
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center px-2 text-center text-[10px] text-slate-400 dark:text-slate-500">
+                            无封面
+                          </div>
+                        )}
+                        {w.type && (
+                          <span className="absolute left-1.5 top-1.5 rounded-md bg-slate-950/75 px-1.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
+                            {w.type}
+                          </span>
+                        )}
+                        {saved && (
+                          <span className="absolute right-1.5 top-1.5 rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                            已记
+                          </span>
+                        )}
+                      </button>
+
+                      <div className="flex items-center gap-1.5 p-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPreviewWorkIdx(idx);
+                            setPreviewOpen(true);
+                          }}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <div className="text-[11px] font-bold text-slate-900 dark:text-slate-100 truncate leading-tight">
+                            {w.name}
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight">
+                            {w.theme || w.authors[0] || '点封面看大图'}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onBookmarkWorkToRoute(booth, w.name);
+                          }}
+                          aria-label={saved ? `从购物车移除 ${w.name}` : `将 ${w.name} 加入购物车`}
+                          title={saved ? '已记进购物车（点击移出）' : '直接记进购物车与路线'}
+                          className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition ${
+                            saved
+                              ? 'border-emerald-400 bg-emerald-500 text-white dark:bg-emerald-500 dark:text-slate-950'
+                              : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-sky-500 hover:bg-sky-600 hover:text-white dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                          }`}
+                        >
+                          {saved ? (
+                            <BookmarkCheck className="h-3.5 w-3.5" />
+                          ) : (
+                            <BookmarkPlus className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                点封面看全屏大图，点右下书签直接记进购物车 · 快捷键 <kbd className="rounded bg-slate-200 px-1 font-mono dark:bg-slate-700">Enter</kbd> 连刷大图 / <kbd className="rounded bg-slate-200 px-1 font-mono dark:bg-slate-700">[</kbd><kbd className="rounded bg-slate-200 px-1 font-mono dark:bg-slate-700">]</kbd> 切上下摊。
+              </p>
             </div>
           ) : (
             <div className="space-y-2">
