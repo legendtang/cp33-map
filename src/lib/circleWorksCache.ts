@@ -1,0 +1,117 @@
+import type { LiveWork } from '../types';
+
+export interface CircleWorksResult {
+  total: number;
+  works: LiveWork[];
+  error?: string;
+}
+
+const MAX_CONCURRENT = 6;
+
+const cache = new Map<string, CircleWorksResult>();
+const inflight = new Map<string, Promise<CircleWorksResult>>();
+const queue: Array<() => void> = [];
+let activeCount = 0;
+
+function pumpQueue() {
+  while (activeCount < MAX_CONCURRENT && queue.length > 0) {
+    const run = queue.shift();
+    if (run) run();
+  }
+}
+
+function enqueue<T>(task: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const start = () => {
+      activeCount += 1;
+      task()
+        .then(resolve, reject)
+        .finally(() => {
+          activeCount -= 1;
+          pumpQueue();
+        });
+    };
+    if (activeCount < MAX_CONCURRENT) {
+      start();
+    } else {
+      queue.push(start);
+    }
+  });
+}
+
+export function getCachedCircleWorks(circleId: string): CircleWorksResult | undefined {
+  if (!circleId) return undefined;
+  return cache.get(circleId);
+}
+
+/** Shared, deduplicated, concurrency-limited fetcher for CPP circle works (reused by BoothCoverGrid and BoothDetailSheet) */
+export function fetchCircleWorks(circleId: string): Promise<CircleWorksResult> {
+  const cleanId = (circleId || '').trim();
+  if (!cleanId) {
+    return Promise.resolve({ total: 0, works: [] });
+  }
+  const hit = cache.get(cleanId);
+  if (hit) {
+    return Promise.resolve(hit);
+  }
+  const existing = inflight.get(cleanId);
+  if (existing) {
+    return existing;
+  }
+
+  const promise = enqueue(async (): Promise<CircleWorksResult> => {
+    try {
+      const resp = await fetch(
+        `/api/circle-works?circleId=${encodeURIComponent(cleanId)}&page=1&pageSize=30`
+      );
+      const data = await resp.json();
+      if (data?.ok) {
+        const list: LiveWork[] = Array.isArray(data.works) ? data.works : [];
+        const total = Number(data.total || list.length);
+        const result: CircleWorksResult = { total, works: list };
+        cache.set(cleanId, result);
+        return result;
+      }
+      if (data?.result?.rows) {
+        const rows = data.result.rows;
+        const list: LiveWork[] = rows.map((r: any) => ({
+          id: r.doujinshiID ?? 0,
+          name: String(r.name || '').trim(),
+          type: String(r.typeName || '').trim(),
+          theme: String(r.themeAlias || '').trim(),
+          tags: String(r.tag || '')
+            .split('|')
+            .map((t: string) => t.trim())
+            .filter(Boolean),
+          intro: String(r.intro || '').trim().slice(0, 220),
+          cover: r.coverPicUrl || '',
+          saleStatus: r.saleStatus ?? null,
+          authors: Array.isArray(r.authorList)
+            ? r.authorList.map((a: any) => String(a?.name || '').trim()).filter(Boolean)
+            : [],
+          cppUrl: r.doujinshiID ? `https://www.allcpp.cn/d/${r.doujinshiID}.do` : '',
+        }));
+        const total = Number(data.result.total || list.length);
+        const result: CircleWorksResult = { total, works: list };
+        cache.set(cleanId, result);
+        return result;
+      }
+      return {
+        total: 0,
+        works: [],
+        error: data?.error || 'CPP 公开接口暂未返回刊物数据',
+      };
+    } catch (err: any) {
+      return {
+        total: 0,
+        works: [],
+        error: err?.message || '拉取摊主刊物失败',
+      };
+    } finally {
+      inflight.delete(cleanId);
+    }
+  });
+
+  inflight.set(cleanId, promise);
+  return promise;
+}

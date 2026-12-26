@@ -11,6 +11,7 @@ import {
   MapPin,
   Navigation,
   Share2,
+  ShoppingBag,
   Sparkles,
   Train,
   Trash2,
@@ -35,8 +36,10 @@ interface RoutePanelProps {
   onChangeEntryMode: (mode: EntryTicketMode) => void;
   onToggleDone: (stopId: string) => void;
   onRemoveStop: (stopId: string) => void;
+  onRemoveWantedWork: (stopId: string, workName: string) => void;
   onClearAll: () => void;
   onLocateStop: (stop: RouteStop) => void;
+  onOpenCart: () => void;
   onShowOverview: () => void;
   onParseImport: (rawText: string) => ParseImportResult;
   onApplyImport: (data: DecodedPlan, mode: 'merge' | 'replace', sourceLabel?: string) => void;
@@ -50,8 +53,10 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
   onChangeEntryMode,
   onToggleDone,
   onRemoveStop,
+  onRemoveWantedWork,
   onClearAll,
   onLocateStop,
+  onOpenCart,
   onShowOverview,
   onParseImport,
   onApplyImport,
@@ -295,6 +300,15 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
           </div>
           {plannedRoute.orderedStops.length > 0 && (
             <div className="flex items-center gap-1 flex-wrap justify-end">
+              <button
+                type="button"
+                onClick={onOpenCart}
+                className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+                title="带封面的逛摊购物车快速预览"
+              >
+                <ShoppingBag className="h-3 w-3" />
+                购物车预览
+              </button>
               <button
                 type="button"
                 onClick={copyPlanText}
@@ -558,9 +572,25 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
                             {stop.wantedWorks.map((w) => (
                               <span
                                 key={w}
-                                className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200"
+                                className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200"
                               >
-                                想买：{w}
+                                <button
+                                  type="button"
+                                  onClick={() => onLocateStop(stop)}
+                                  className="hover:underline text-left"
+                                  title="查看该摊位刊物详情"
+                                >
+                                  想买：{w}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onRemoveWantedWork(stop.id, w)}
+                                  className="rounded hover:bg-amber-200/80 dark:hover:bg-amber-500/30 p-0.5"
+                                  aria-label={`移除想买刊物 ${w}`}
+                                  title="移出这本刊物"
+                                >
+                                  <X className="h-2.5 w-2.5" />
+                                </button>
                               </span>
                             ))}
                           </div>
