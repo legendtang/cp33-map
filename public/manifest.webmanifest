@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "CP33 人话导览地图",
-  "short_name": "CP33地图",
+  "name": "CP33 地理人教版（CP33 人话导览地图）",
+  "short_name": "CP33地理人教版",
   "description": "COMICUP 33 国家会展中心全量 IP 搜刊搜摊、首图宫格、逛摊购物车与虹桥枢纽路线规划（支持展馆离线使用）",
   "lang": "zh-CN",
   "start_url": "/",
