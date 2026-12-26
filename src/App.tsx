@@ -8,9 +8,12 @@ import {
   Gift,
   Image as ImageIcon,
   Layers,
+  LayoutGrid,
+  List,
   Loader2,
   Map as MapIcon,
   MapPin,
+  Maximize2,
   Monitor,
   Moon,
   PanelLeftClose,
@@ -18,6 +21,7 @@ import {
   Plus,
   Route,
   Search,
+  ShoppingBag,
   Sparkles,
   Sun,
   X,
@@ -32,7 +36,7 @@ import type {
   SectionInfo,
   ServicePoint,
 } from './types';
-import { buildSearchIndex, QUICK_IP_CHIPS, runSearch } from './lib/jargon';
+import { buildSearchIndex, compareBoothCode, QUICK_IP_CHIPS, runSearch } from './lib/jargon';
 import { buildIpCatalog, type IpGroup } from './lib/ipCatalog';
 import { HALL_BY_KEY, translateBoothCode } from './lib/venue';
 import { planRoute } from './lib/routing';
@@ -47,6 +51,8 @@ import { ActivitiesPanel } from './components/ActivitiesPanel';
 import { IpFilterExplorer } from './components/IpFilterExplorer';
 import { OfficialGuidesModal } from './components/OfficialGuidesModal';
 import { WorkDetailModal } from './components/WorkDetailModal';
+import { BoothCoverGalleryModal, BoothCoverGrid } from './components/BoothCoverGrid';
+import { CartPreviewModal } from './components/CartPreviewModal';
 import type { LiveWork } from './types';
 
 type SidebarTab = 'ips' | 'search' | 'route' | 'jargon' | 'activities';
@@ -109,6 +115,13 @@ export default function App() {
     booths: Array<CompactBooth | undefined>;
   } | null>(null);
   const [expandedSearchSections, setExpandedSearchSections] = useState<Set<number>>(() => new Set());
+  const [searchBoothViewMode, setSearchBoothViewMode] = useState<'grid' | 'list'>('grid');
+  const [coverGallery, setCoverGallery] = useState<{
+    title: string;
+    subtitle?: string;
+    booths: CompactBooth[];
+  } | null>(null);
+  const [cartOpen, setCartOpen] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -358,14 +371,14 @@ export default function App() {
 
   // Ordered booth navigation queue for rapid Prev/Next booth jumping ([ / ] or inside WorkDetailModal)
   const navBoothList = useMemo(() => {
+    let list: CompactBooth[];
     if (highlightBoothCodes.size > 0) {
-      return booths.filter((b) => highlightBoothCodes.has(b.c));
+      list = booths.filter((b) => highlightBoothCodes.has(b.c));
+    } else {
+      const targetHall = activeHall || selectedBooth?.h;
+      list = targetHall ? booths.filter((b) => b.h === targetHall) : booths.slice();
     }
-    const targetHall = activeHall || selectedBooth?.h;
-    if (targetHall) {
-      return booths.filter((b) => b.h === targetHall);
-    }
-    return booths;
+    return list.sort(compareBoothCode);
   }, [booths, highlightBoothCodes, activeHall, selectedBooth?.h]);
 
   const navBoothIndex = useMemo(() => {
@@ -373,7 +386,8 @@ export default function App() {
     return navBoothList.findIndex((b) => b.c === selectedBooth.c);
   }, [navBoothList, selectedBooth]);
 
-  const anyModalOpen = guidesOpen || boothModalOpen || Boolean(searchPreviewQueue);
+  const anyModalOpen =
+    guidesOpen || boothModalOpen || Boolean(searchPreviewQueue) || Boolean(coverGallery) || cartOpen;
 
   const addBoothToRoute = useCallback(
     (booth: CompactBooth) => {
@@ -461,6 +475,25 @@ export default function App() {
       });
     },
     [sections]
+  );
+
+  const removeWantedWork = useCallback((stopId: string, workName: string) => {
+    setRouteStops((prev) =>
+      prev.map((s) => {
+        if (s.id !== stopId || !s.wantedWorks) return s;
+        const nextWorks = s.wantedWorks.filter((w) => w !== workName);
+        if (nextWorks.length === 0) {
+          const { wantedWorks: _drop, ...rest } = s;
+          return rest;
+        }
+        return { ...s, wantedWorks: nextWorks };
+      })
+    );
+  }, []);
+
+  const totalBookmarkedWorks = useMemo(
+    () => routeStops.reduce((n, s) => n + (s.wantedWorks?.length || 0), 0),
+    [routeStops]
   );
 
   const addRepresentativeSectionStop = useCallback(
@@ -613,6 +646,22 @@ export default function App() {
             </button>
           )}
 
+          {/* Quick Visual Shopping Cart Preview Button (mobile & desktop) */}
+          <button
+            type="button"
+            onClick={() => setCartOpen(true)}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-bold transition ${
+              routeStops.length > 0
+                ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200'
+                : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-sky-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+            }`}
+            title="打开带封面图的逛摊购物车快速预览"
+          >
+            <ShoppingBag className="h-3.5 w-3.5" />
+            <span className="hidden xs:inline sm:inline">购物车</span>
+            <span>({totalBookmarkedWorks > 0 ? totalBookmarkedWorks : routeStops.length})</span>
+          </button>
+
           {/* Official High-Res Guides Lightbox Button */}
           <button
             type="button"
@@ -727,6 +776,9 @@ export default function App() {
                   setMobilePane('map');
                 }}
                 onAddIpCentroidToRoute={addIpCentroidToRoute}
+                onOpenCoverGallery={(title, list, subtitle) =>
+                  setCoverGallery({ title, booths: list, subtitle })
+                }
               />
             )}
 
@@ -858,9 +910,9 @@ export default function App() {
                         {searchResults.sections.slice(0, 12).map(({ index, section, matchedReason }, cardIdx) => {
                           const isExpanded = cardIdx === 0 || expandedSearchSections.has(index);
                           const secBooths = isExpanded
-                            ? booths.filter(
-                                (b) => b.si === index && (hallFilter === 'ALL' || b.h === hallFilter)
-                              )
+                            ? booths
+                                .filter((b) => b.si === index && (hallFilter === 'ALL' || b.h === hallFilter))
+                                .sort(compareBoothCode)
                             : [];
                           return (
                           <div
@@ -971,6 +1023,23 @@ export default function App() {
                               ))}
                               <button
                                 type="button"
+                                onClick={() => {
+                                  const allSecBooths = booths
+                                    .filter((b) => b.si === index && (hallFilter === 'ALL' || b.h === hallFilter))
+                                    .sort(compareBoothCode);
+                                  setCoverGallery({
+                                    title: section.ip,
+                                    subtitle: section.raw || undefined,
+                                    booths: allSecBooths,
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+                              >
+                                <LayoutGrid className="h-3 w-3" />
+                                首图宫格
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => addRepresentativeSectionStop(section)}
                                 className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300"
                               >
@@ -979,52 +1048,106 @@ export default function App() {
                               </button>
                             </div>
 
-                            {/* Inline Expanded Booth List right inside this IP card (auto-open for #1 match) */}
+                            {/* Inline Expanded Booth Cover Grid / Ordered List right inside this IP card (auto-open for #1 match) */}
                             {isExpanded && secBooths.length > 0 && (
-                              <div className="border-t border-slate-200/80 pt-2 space-y-1 dark:border-slate-700/80">
-                                <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
-                                  该区摊位一览（显示前 {Math.min(18, secBooths.length)} / 共 {secBooths.length} 摊 · 点击直达精图与刊物）：
+                              <div className="border-t border-slate-200/80 pt-2 space-y-1.5 dark:border-slate-700/80">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                                    该区摊位（显示前 {Math.min(18, secBooths.length)} / 共 {secBooths.length} 摊 · 按摊号顺序）：
+                                  </span>
+                                  <div className="inline-flex rounded-md border border-slate-200 bg-white overflow-hidden dark:border-slate-700 dark:bg-slate-800">
+                                    <button
+                                      type="button"
+                                      onClick={() => setSearchBoothViewMode('grid')}
+                                      className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-bold ${
+                                        searchBoothViewMode === 'grid'
+                                          ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                                          : 'text-slate-600 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      <LayoutGrid className="h-2.5 w-2.5" />
+                                      首图
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setSearchBoothViewMode('list')}
+                                      className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-bold ${
+                                        searchBoothViewMode === 'list'
+                                          ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                                          : 'text-slate-600 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      <List className="h-2.5 w-2.5" />
+                                      列表
+                                    </button>
+                                  </div>
                                 </div>
-                                <div className="space-y-1 max-h-[220px] overflow-y-auto pr-0.5">
-                                  {secBooths.slice(0, 18).map((b) => {
-                                    const added = routeBoothSet.has(b.c);
-                                    return (
-                                      <div
-                                        key={b.c}
-                                        className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-2 py-1.5 hover:border-sky-400 dark:border-slate-700 dark:bg-slate-900/60"
-                                      >
-                                        <button
-                                          type="button"
-                                          onClick={() => locateBooth(b)}
-                                          className="min-w-0 flex-1 text-left"
+                                <div className="max-h-[300px] overflow-y-auto pr-0.5 space-y-1.5">
+                                  {searchBoothViewMode === 'grid' ? (
+                                    <BoothCoverGrid
+                                      booths={secBooths.slice(0, 18)}
+                                      sections={sections}
+                                      routeBoothSet={routeBoothSet}
+                                      layout="sidebar"
+                                      onOpenBooth={locateBooth}
+                                      onToggleRoute={toggleBoothInRoute}
+                                    />
+                                  ) : (
+                                    secBooths.slice(0, 18).map((b) => {
+                                      const added = routeBoothSet.has(b.c);
+                                      return (
+                                        <div
+                                          key={b.c}
+                                          className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-2 py-1.5 hover:border-sky-400 dark:border-slate-700 dark:bg-slate-900/60"
                                         >
-                                          <div className="flex items-center gap-1.5">
-                                            <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
-                                              {b.c}
-                                            </span>
-                                            <span className="text-[11px] font-bold text-slate-900 dark:text-white truncate">
-                                              {b.sn || b.cn || b.c}
-                                            </span>
-                                          </div>
-                                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                                            {HALL_BY_KEY[b.h].shortLabel}
-                                            {b.cn && b.cn !== b.sn ? ` · 社团:${b.cn}` : ''}
-                                          </div>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => toggleBoothInRoute(b)}
-                                          className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-bold ${
-                                            added
-                                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
-                                              : 'bg-white border border-slate-200 text-slate-700 hover:bg-sky-600 hover:text-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                                          }`}
-                                        >
-                                          {added ? '已加' : '+路线'}
-                                        </button>
-                                      </div>
-                                    );
-                                  })}
+                                          <button
+                                            type="button"
+                                            onClick={() => locateBooth(b)}
+                                            className="min-w-0 flex-1 text-left"
+                                          >
+                                            <div className="flex items-center gap-1.5">
+                                              <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                                                {b.c}
+                                              </span>
+                                              <span className="text-[11px] font-bold text-slate-900 dark:text-white truncate">
+                                                {b.sn || b.cn || b.c}
+                                              </span>
+                                            </div>
+                                            <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                              {HALL_BY_KEY[b.h].shortLabel}
+                                              {b.cn && b.cn !== b.sn ? ` · 社团:${b.cn}` : ''}
+                                            </div>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => toggleBoothInRoute(b)}
+                                            className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-bold ${
+                                              added
+                                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                                : 'bg-white border border-slate-200 text-slate-700 hover:bg-sky-600 hover:text-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                                            }`}
+                                          >
+                                            {added ? '已加' : '+路线'}
+                                          </button>
+                                        </div>
+                                      );
+                                    })
+                                  )}
+                                  {secBooths.length > 18 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setCoverGallery({
+                                          title: section.ip,
+                                          subtitle: section.raw || undefined,
+                                          booths: secBooths,
+                                        })
+                                      }
+                                      className="w-full rounded-lg border border-amber-300 bg-amber-50 py-1.5 text-[11px] font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+                                    >
+                                      在全屏大宫格浏览全部 {secBooths.length} 摊首图 →
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             )}
@@ -1108,55 +1231,124 @@ export default function App() {
                       </div>
                     )}
 
-                    {/* 3. Matched Individual Booths */}
+                    {/* 3. Matched Individual Booths (sorted cleanly by physical booth order, with Cover Grid + Fullscreen Gallery) */}
                     {searchResults.booths.length > 0 && (
                       <div className="space-y-2">
-                        <div className="text-xs font-bold text-rose-700 dark:text-rose-300">
-                          匹配具体铺位（展示前 {Math.min(60, searchResults.booths.length)} 摊，点击看完整刊物）
-                        </div>
-                        <div className="space-y-1.5">
-                          {searchResults.booths.slice(0, 60).map(({ booth, section }) => {
-                            const added = routeBoothSet.has(booth.c);
-                            return (
-                              <div
-                                key={booth.c}
-                                className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5 hover:border-sky-400 transition shadow-xs dark:border-slate-700/80 dark:bg-slate-800/70"
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="text-xs font-bold text-rose-700 dark:text-rose-300">
+                            匹配具体铺位（共 {searchResults.booths.length} 摊 · 按摊号顺序）
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <div className="inline-flex rounded-lg border border-slate-200 bg-white overflow-hidden dark:border-slate-700 dark:bg-slate-800">
+                              <button
+                                type="button"
+                                onClick={() => setSearchBoothViewMode('grid')}
+                                className={`inline-flex items-center gap-0.5 px-2 py-0.5 text-[10px] font-bold ${
+                                  searchBoothViewMode === 'grid'
+                                    ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                                    : 'text-slate-600 dark:text-slate-300'
+                                }`}
                               >
-                                <button
-                                  type="button"
-                                  onClick={() => locateBooth(booth)}
-                                  className="min-w-0 flex-1 text-left"
-                                >
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="rounded bg-rose-100 px-1.5 py-0.5 text-xs font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
-                                      {booth.c}
-                                    </span>
-                                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                                      {booth.sn || booth.cn || booth.c}
-                                    </span>
-                                  </div>
-                                  <div className="mt-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300/90 truncate">
-                                    {section.ip}
-                                  </div>
-                                  <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                                    {translateBoothCode(booth.c, booth.h)}
-                                  </div>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => toggleBoothInRoute(booth)}
-                                  className={`shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-bold transition ${
-                                    added
-                                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/40'
-                                      : 'bg-slate-100 text-slate-700 hover:bg-sky-600 hover:text-white dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-sky-500 dark:hover:text-slate-950'
-                                  }`}
-                                >
-                                  {added ? '已在路线' : '+路线'}
-                                </button>
-                              </div>
-                            );
-                          })}
+                                <LayoutGrid className="h-3 w-3" />
+                                宫格
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setSearchBoothViewMode('list')}
+                                className={`inline-flex items-center gap-0.5 px-2 py-0.5 text-[10px] font-bold ${
+                                  searchBoothViewMode === 'list'
+                                    ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                                    : 'text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                <List className="h-3 w-3" />
+                                列表
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCoverGallery({
+                                  title: `搜索「${query.trim()}」`,
+                                  booths: searchResults.booths.map((x) => x.booth),
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+                            >
+                              <Maximize2 className="h-3 w-3" />
+                              大宫格
+                            </button>
+                          </div>
                         </div>
+
+                        {searchBoothViewMode === 'grid' ? (
+                          <BoothCoverGrid
+                            booths={searchResults.booths.slice(0, 60).map((x) => x.booth)}
+                            sections={sections}
+                            routeBoothSet={routeBoothSet}
+                            layout="sidebar"
+                            onOpenBooth={locateBooth}
+                            onToggleRoute={toggleBoothInRoute}
+                          />
+                        ) : (
+                          <div className="space-y-1.5">
+                            {searchResults.booths.slice(0, 60).map(({ booth, section }) => {
+                              const added = routeBoothSet.has(booth.c);
+                              return (
+                                <div
+                                  key={booth.c}
+                                  className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5 hover:border-sky-400 transition shadow-xs dark:border-slate-700/80 dark:bg-slate-800/70"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => locateBooth(booth)}
+                                    className="min-w-0 flex-1 text-left"
+                                  >
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="rounded bg-rose-100 px-1.5 py-0.5 text-xs font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                                        {booth.c}
+                                      </span>
+                                      <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                        {booth.sn || booth.cn || booth.c}
+                                      </span>
+                                    </div>
+                                    <div className="mt-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300/90 truncate">
+                                      {section.ip}
+                                    </div>
+                                    <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                      {translateBoothCode(booth.c, booth.h)}
+                                    </div>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleBoothInRoute(booth)}
+                                    className={`shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-bold transition ${
+                                      added
+                                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/40'
+                                        : 'bg-slate-100 text-slate-700 hover:bg-sky-600 hover:text-white dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-sky-500 dark:hover:text-slate-950'
+                                    }`}
+                                  >
+                                    {added ? '已在路线' : '+路线'}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                        {searchResults.booths.length > 60 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCoverGallery({
+                                title: `搜索「${query.trim()}」`,
+                                booths: searchResults.booths.map((x) => x.booth),
+                              })
+                            }
+                            className="w-full rounded-xl border border-amber-300 bg-amber-50 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+                          >
+                            在全屏大宫格查看全部 {searchResults.booths.length} 个摊位首图 →
+                          </button>
+                        )}
                       </div>
                     )}
 
@@ -1188,11 +1380,13 @@ export default function App() {
                 onRemoveStop={(id) =>
                   setRouteStops((prev) => prev.filter((s) => s.id !== id))
                 }
+                onRemoveWantedWork={removeWantedWork}
                 onClearAll={() => setRouteStops([])}
                 onLocateStop={(stop) => {
                   const b = searchIndex.boothByCode.get(stop.boothCode.toUpperCase());
                   if (b) locateBooth(b);
                 }}
+                onOpenCart={() => setCartOpen(true)}
                 onShowOverview={() => {
                   setActiveHall(null);
                   setMobilePane('map');
@@ -1365,8 +1559,55 @@ export default function App() {
           <span>路线({routeStops.length})</span>
         </button>
       </nav>
-      {/* In-app Modals: Official High-Res Guides & Search Work Queue Preview */}
+      {/* In-app Modals: Official High-Res Guides, Cover Grid Gallery & Search Work Queue Preview */}
       {guidesOpen && <OfficialGuidesModal onClose={() => setGuidesOpen(false)} />}
+      {coverGallery && (
+        <BoothCoverGalleryModal
+          title={coverGallery.title}
+          subtitle={coverGallery.subtitle}
+          booths={coverGallery.booths}
+          sections={sections}
+          routeBoothSet={routeBoothSet}
+          onOpenBooth={locateBooth}
+          onToggleRoute={toggleBoothInRoute}
+          onClose={() => setCoverGallery(null)}
+        />
+      )}
+      {cartOpen && (
+        <CartPreviewModal
+          plannedRoute={plannedRoute}
+          boothByCode={searchIndex.boothByCode}
+          onOpenWorkPreview={(booth, works, index) => {
+            setSearchPreviewQueue({
+              works,
+              index,
+              boothLabels: works.map(
+                () => `${booth.c} · ${booth.sn || booth.cn || HALL_BY_KEY[booth.h].shortLabel}`
+              ),
+              booths: works.map(() => booth),
+            });
+          }}
+          onLocateStop={(stop) => {
+            const b = searchIndex.boothByCode.get(stop.boothCode.toUpperCase());
+            if (b) locateBooth(b);
+          }}
+          onToggleDone={(id) =>
+            setRouteStops((prev) =>
+              prev.map((s) => (s.id === id ? { ...s, done: !s.done } : s))
+            )
+          }
+          onRemoveStop={(id) =>
+            setRouteStops((prev) => prev.filter((s) => s.id !== id))
+          }
+          onRemoveWantedWork={removeWantedWork}
+          onOpenRoutePanel={() => {
+            setTab('route');
+            setSidebarOpen(true);
+            setMobilePane('panel');
+          }}
+          onClose={() => setCartOpen(false)}
+        />
+      )}
       {searchPreviewQueue && (() => {
         const curBooth = searchPreviewQueue.booths[searchPreviewQueue.index];
         return (

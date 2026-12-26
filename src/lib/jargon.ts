@@ -110,7 +110,85 @@ const HALL_SORT_ORDER: Record<HallKey, number> = {
   捌: 8,
 };
 
+const STEM_SORT_ORDER: Record<string, number> = {
+  甲: 40,
+  乙: 41,
+  丙: 42,
+  丁: 43,
+  戊: 44,
+  己: 45,
+  庚: 46,
+  辛: 47,
+  壬: 48,
+  癸: 49,
+};
+
+const SPECIAL_ROW_ORDER: Record<string, number> = {
+  创: 60,
+  游: 61,
+  CPA: 70,
+  CPB: 71,
+  CPC: 72,
+  CPG: 73,
+  CPS: 74,
+};
+
 const LEADING_HALL_RE = /^[壹贰叁肆伍陆捌]/;
+
+interface ParsedBoothSortKey {
+  hallRank: number;
+  rowRank: number;
+  rowRaw: string;
+  num: number;
+  tail: string;
+  raw: string;
+}
+
+const boothSortKeyCache = new Map<string, ParsedBoothSortKey>();
+
+function getBoothSortKey(code: string, hallHint?: HallKey): ParsedBoothSortKey {
+  const cacheKey = hallHint ? `${hallHint}:${code}` : code;
+  const cached = boothSortKeyCache.get(cacheKey);
+  if (cached) return cached;
+
+  const hallChar = (
+    LEADING_HALL_RE.test(code)
+      ? code[0]
+      : hallHint || (code.startsWith('创') || code.startsWith('游') ? '壹' : '')
+  ) as HallKey | '';
+  const hallRank = hallChar && hallChar in HALL_SORT_ORDER ? HALL_SORT_ORDER[hallChar as HallKey] : 99;
+  const body = LEADING_HALL_RE.test(code) ? code.slice(1) : code;
+  const m = body.match(/^([A-Za-z甲乙丙丁戊己庚辛壬癸创游]+)(\d*)(.*)$/);
+  const rowRaw = (m?.[1] || body).toUpperCase();
+  const num = m?.[2] ? parseInt(m[2], 10) : 0;
+  const tail = m?.[3] || '';
+
+  let rowRank = 90;
+  if (rowRaw in SPECIAL_ROW_ORDER) {
+    rowRank = SPECIAL_ROW_ORDER[rowRaw];
+  } else if (rowRaw in STEM_SORT_ORDER) {
+    rowRank = STEM_SORT_ORDER[rowRaw];
+  } else if (/^[A-Z]{1,2}$/.test(rowRaw)) {
+    const first = rowRaw.charCodeAt(0) - 65; // A=0..Z=25
+    rowRank = 10 + first + (rowRaw.length === 2 ? 0.5 : 0);
+  }
+
+  const key: ParsedBoothSortKey = { hallRank, rowRank, rowRaw, num, tail, raw: code };
+  boothSortKeyCache.set(cacheKey, key);
+  return key;
+}
+
+/** Natural physical booth comparator: 壹→贰→叁→肆→伍→陆→捌, A→Z→甲乙丙丁戊己庚辛壬→创/游/CP*, numeric 01→02→16 */
+export function compareBoothCode(a: CompactBooth | string, b: CompactBooth | string): number {
+  const ka = typeof a === 'string' ? getBoothSortKey(a) : getBoothSortKey(a.c, a.h);
+  const kb = typeof b === 'string' ? getBoothSortKey(b) : getBoothSortKey(b.c, b.h);
+  if (ka.hallRank !== kb.hallRank) return ka.hallRank - kb.hallRank;
+  if (ka.rowRank !== kb.rowRank) return ka.rowRank - kb.rowRank;
+  if (ka.rowRaw !== kb.rowRaw) return ka.rowRaw.localeCompare(kb.rowRaw);
+  if (ka.num !== kb.num) return ka.num - kb.num;
+  if (ka.tail !== kb.tail) return ka.tail.localeCompare(kb.tail);
+  return ka.raw.localeCompare(kb.raw);
+}
 
 export function normalizeQuery(q: string): string {
   return q
@@ -193,12 +271,7 @@ export function matchBoothCodesDirect(
     }
   }
 
-  hits.sort(
-    (a, b) =>
-      b.score - a.score ||
-      HALL_SORT_ORDER[a.booth.h] - HALL_SORT_ORDER[b.booth.h] ||
-      a.booth.c.localeCompare(b.booth.c, 'zh-CN', { numeric: true })
-  );
+  hits.sort((a, b) => b.score - a.score || compareBoothCode(a.booth, b.booth));
   return hits.slice(0, limit);
 }
 
@@ -424,16 +497,18 @@ export function runSearch(
       });
     }
   }
-  matchedBooths.sort(
-    (a, b) =>
-      b.score - a.score ||
-      HALL_SORT_ORDER[a.booth.h] - HALL_SORT_ORDER[b.booth.h] ||
-      a.booth.c.localeCompare(b.booth.c, 'zh-CN', { numeric: true })
-  );
+  // Keep direct booth-code hits (score >= 112) pinned first; sort IP/section/shop booths cleanly in physical walking order
+  matchedBooths.sort((a, b) => {
+    const aDirectCode = a.score >= 112 ? 1 : 0;
+    const bDirectCode = b.score >= 112 ? 1 : 0;
+    if (aDirectCode !== bDirectCode) return bDirectCode - aDirectCode;
+    if (aDirectCode === 1 && a.score !== b.score) return b.score - a.score;
+    return compareBoothCode(a.booth, b.booth);
+  });
 
   return {
     sections: matchedSections.slice(0, 40),
-    booths: matchedBooths.slice(0, 120),
+    booths: matchedBooths.slice(0, 240),
     works: matchedWorks.slice(0, 60),
   };
 }

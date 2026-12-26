@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { ActivityItem, CompactBooth, LiveWork, SectionInfo } from '../types';
 import { HALL_BY_KEY, translateBoothCode } from '../lib/venue';
+import { fetchCircleWorks, getCachedCircleWorks } from '../lib/circleWorksCache';
 import { WorkDetailModal } from './WorkDetailModal';
 
 interface BoothDetailSheetProps {
@@ -38,8 +39,6 @@ interface BoothDetailSheetProps {
   onLocateOnMap: (booth: CompactBooth) => void;
   onFilterSection: (sectionIndex: number) => void;
 }
-
-const worksCache = new Map<string, { total: number; works: LiveWork[]; error?: string }>();
 
 export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   booth,
@@ -91,7 +90,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
       setLoading(false);
       return;
     }
-    const cached = worksCache.get(booth.cid);
+    const cached = getCachedCircleWorks(booth.cid);
     if (cached) {
       setWorks(cached.works);
       setTotalWorks(cached.total);
@@ -103,53 +102,13 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
     let cancelled = false;
     setLoading(true);
     setError(null);
-    fetch(`/api/circle-works?circleId=${encodeURIComponent(booth.cid)}&page=1&pageSize=30`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (cancelled) return;
-        if (data?.ok) {
-          const list = Array.isArray(data.works) ? data.works : [];
-          const total = Number(data.total || list.length);
-          worksCache.set(booth.cid, { total, works: list });
-          setWorks(list);
-          setTotalWorks(total);
-        } else if (data?.result?.rows) {
-          const rows = data.result.rows;
-          const list: LiveWork[] = rows.map((r: any) => ({
-            id: r.doujinshiID ?? 0,
-            name: String(r.name || '').trim(),
-            type: String(r.typeName || '').trim(),
-            theme: String(r.themeAlias || '').trim(),
-            tags: String(r.tag || '')
-              .split('|')
-              .map((t: string) => t.trim())
-              .filter(Boolean),
-            intro: String(r.intro || '').trim().slice(0, 220),
-            cover: r.coverPicUrl || '',
-            saleStatus: r.saleStatus ?? null,
-            authors: Array.isArray(r.authorList)
-              ? r.authorList.map((a: any) => String(a?.name || '').trim()).filter(Boolean)
-              : [],
-            cppUrl: r.doujinshiID ? `https://www.allcpp.cn/d/${r.doujinshiID}.do` : '',
-          }));
-          const total = Number(data.result.total || list.length);
-          worksCache.set(booth.cid, { total, works: list });
-          setWorks(list);
-          setTotalWorks(total);
-        } else {
-          const msg = data?.error || 'CPP 公开接口暂未返回刊物数据';
-          worksCache.set(booth.cid, { total: 0, works: [], error: msg });
-          setError(msg);
-          setWorks([]);
-        }
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setError(err?.message || '网络请求失败，请点击下方链接前往 CPP 查看');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    fetchCircleWorks(booth.cid).then((res) => {
+      if (cancelled) return;
+      setWorks(res.works);
+      setTotalWorks(res.total);
+      setError(res.error || null);
+      setLoading(false);
+    });
 
     return () => {
       cancelled = true;

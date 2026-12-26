@@ -5,7 +5,10 @@ import {
   ChevronDown,
   ChevronRight,
   Filter,
+  LayoutGrid,
+  List,
   MapPin,
+  Maximize2,
   Plus,
   Search,
   X,
@@ -18,7 +21,8 @@ import {
   type IpGroup,
 } from '../lib/ipCatalog';
 import { HALL_BY_KEY, translateBoothCode } from '../lib/venue';
-import { matchBoothCodesDirect } from '../lib/jargon';
+import { compareBoothCode, matchBoothCodesDirect } from '../lib/jargon';
+import { BoothCoverGrid } from './BoothCoverGrid';
 
 interface IpFilterExplorerProps {
   catalog: IpGroup[];
@@ -36,6 +40,7 @@ interface IpFilterExplorerProps {
   onToggleBoothInRoute: (booth: CompactBooth) => void;
   onOpenMapWithFilter: (targetHall: HallKey | null) => void;
   onAddIpCentroidToRoute: (group: IpGroup) => void;
+  onOpenCoverGallery: (title: string, booths: CompactBooth[], subtitle?: string) => void;
 }
 
 const HALL_LIST: Array<HallKey | 'ALL'> = ['ALL', '壹', '贰', '叁', '肆', '伍', '陆', '捌'];
@@ -56,15 +61,17 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
   onToggleBoothInRoute,
   onOpenMapWithFilter,
   onAddIpCentroidToRoute,
+  onOpenCoverGallery,
 }) => {
   const [category, setCategory] = useState<BroadCategory>('全部');
   const [filterText, setFilterText] = useState('');
   const [sortBy, setSortBy] = useState<'count' | 'name'>('count');
   const [expandedIpId, setExpandedIpId] = useState<string | null>(null);
   const [expandedSubSecIdx, setExpandedSubSecIdx] = useState<number | 'ALL'>('ALL');
-  const [inlineLimit, setInlineLimit] = useState(25);
+  const [inlineLimit, setInlineLimit] = useState(24);
   const [viewMode, setViewMode] = useState<'ips' | 'booths'>('ips');
-  const [boothPageLimit, setBoothPageLimit] = useState(80);
+  const [boothDisplayMode, setBoothDisplayMode] = useState<'grid' | 'list'>('grid');
+  const [boothPageLimit, setBoothPageLimit] = useState(48);
 
   // Count how many IPs exist in each broad category (respecting hall filter)
   const categoryCounts = useMemo(() => {
@@ -115,12 +122,13 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
       if (hallFilter !== 'ALL' && b.h !== hallFilter) continue;
       if (activeSecSet.has(b.si)) list.push(b);
     }
+    list.sort(compareBoothCode);
     return list;
   }, [catalog, booths, selectedIpIds, selectedSectionIndices, hallFilter]);
 
   const hasSelection = selectedIpIds.size > 0 || selectedSectionIndices.size > 0;
 
-  // Precompute inline booths for currently expanded IP (fast, instant)
+  // Precompute inline booths for currently expanded IP in natural physical booth order
   const expandedIpBooths = useMemo(() => {
     if (!expandedIpId) return [];
     const grp = catalog.find((g) => g.id === expandedIpId);
@@ -129,9 +137,9 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
       expandedSubSecIdx === 'ALL'
         ? new Set(grp.sections.map((x) => x.index))
         : new Set([expandedSubSecIdx]);
-    return booths.filter(
-      (b) => secSet.has(b.si) && (hallFilter === 'ALL' || b.h === hallFilter)
-    );
+    return booths
+      .filter((b) => secSet.has(b.si) && (hallFilter === 'ALL' || b.h === hallFilter))
+      .sort(compareBoothCode);
   }, [expandedIpId, expandedSubSecIdx, catalog, booths, hallFilter]);
 
   const toggleExpandIp = (id: string) => {
@@ -295,61 +303,109 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
         })}
       </div>
 
-      {/* Mode Switch: Filtered Booth List vs Full IP Directory */}
+      {/* Mode Switch: Filtered Booth List/Grid vs Full IP Directory */}
       {viewMode === 'booths' && hasSelection ? (
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200">
-            <span>已筛摊位列表（共 {matchedBooths.length} 摊）</span>
-            <button
-              type="button"
-              onClick={() => setViewMode('ips')}
-              className="text-[11px] text-sky-600 hover:underline dark:text-sky-400"
-            >
-              ← 回到全部 IP 目录
-            </button>
-          </div>
-          {matchedBooths.slice(0, boothPageLimit).map((booth) => {
-            const sec = sections[booth.si];
-            const added = routeBoothSet.has(booth.c);
-            return (
-              <div
-                key={booth.c}
-                className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5 shadow-xs hover:border-sky-400 transition dark:border-slate-700/80 dark:bg-slate-800/75"
-              >
+          <div className="flex items-center justify-between gap-2 flex-wrap text-xs font-bold text-slate-700 dark:text-slate-200">
+            <span>已筛摊位（共 {matchedBooths.length} 摊 · 按摊号顺序）</span>
+            <div className="flex items-center gap-1.5">
+              <div className="inline-flex rounded-lg border border-slate-200 bg-white overflow-hidden dark:border-slate-700 dark:bg-slate-800">
                 <button
                   type="button"
-                  onClick={() => onLocateBooth(booth)}
-                  className="min-w-0 flex-1 text-left"
-                >
-                  <div className="flex items-center gap-1.5">
-                    <span className="rounded bg-rose-100 px-1.5 py-0.5 text-xs font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
-                      {booth.c}
-                    </span>
-                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                      {booth.sn || booth.cn || booth.c}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300 truncate">
-                    {sec?.ip} {sec?.raw ? `· ${sec.raw}` : ''}
-                  </div>
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                    {translateBoothCode(booth.c, booth.h)}
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleBoothInRoute(booth)}
-                  className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
-                    added
-                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/40'
-                      : 'bg-slate-100 text-slate-700 hover:bg-sky-600 hover:text-white dark:bg-slate-700 dark:text-slate-100 dark:hover:bg-sky-500 dark:hover:text-slate-950'
+                  onClick={() => setBoothDisplayMode('grid')}
+                  className={`inline-flex items-center gap-1 px-2 py-1 text-[10px] font-bold ${
+                    boothDisplayMode === 'grid'
+                      ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                      : 'text-slate-600 dark:text-slate-300'
                   }`}
                 >
-                  {added ? '已在路线' : '+路线'}
+                  <LayoutGrid className="h-3 w-3" />
+                  宫格
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBoothDisplayMode('list')}
+                  className={`inline-flex items-center gap-1 px-2 py-1 text-[10px] font-bold ${
+                    boothDisplayMode === 'list'
+                      ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <List className="h-3 w-3" />
+                  列表
                 </button>
               </div>
-            );
-          })}
+              <button
+                type="button"
+                onClick={() => onOpenCoverGallery('已筛全部 IP', matchedBooths)}
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2 py-1 text-[10px] font-bold text-sky-800 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200"
+              >
+                <Maximize2 className="h-3 w-3" />
+                大宫格
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('ips')}
+                className="text-[11px] text-sky-600 hover:underline dark:text-sky-400"
+              >
+                ← 目录
+              </button>
+            </div>
+          </div>
+
+          {boothDisplayMode === 'grid' ? (
+            <BoothCoverGrid
+              booths={matchedBooths.slice(0, boothPageLimit)}
+              sections={sections}
+              routeBoothSet={routeBoothSet}
+              layout="sidebar"
+              onOpenBooth={onLocateBooth}
+              onToggleRoute={onToggleBoothInRoute}
+            />
+          ) : (
+            matchedBooths.slice(0, boothPageLimit).map((booth) => {
+              const sec = sections[booth.si];
+              const added = routeBoothSet.has(booth.c);
+              return (
+                <div
+                  key={booth.c}
+                  className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5 shadow-xs hover:border-sky-400 transition dark:border-slate-700/80 dark:bg-slate-800/75"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onLocateBooth(booth)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded bg-rose-100 px-1.5 py-0.5 text-xs font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                        {booth.c}
+                      </span>
+                      <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                        {booth.sn || booth.cn || booth.c}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300 truncate">
+                      {sec?.ip} {sec?.raw ? `· ${sec.raw}` : ''}
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      {translateBoothCode(booth.c, booth.h)}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleBoothInRoute(booth)}
+                    className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
+                      added
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/40'
+                        : 'bg-slate-100 text-slate-700 hover:bg-sky-600 hover:text-white dark:bg-slate-700 dark:text-slate-100 dark:hover:bg-sky-500 dark:hover:text-slate-950'
+                    }`}
+                  >
+                    {added ? '已在路线' : '+路线'}
+                  </button>
+                </div>
+              );
+            })
+          )}
           {matchedBooths.length > boothPageLimit && (
             <button
               type="button"
@@ -529,6 +585,14 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
                       </button>
                       <button
                         type="button"
+                        onClick={() => onOpenCoverGallery(group.ip, expandedIpBooths)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+                      >
+                        <LayoutGrid className="h-3 w-3" />
+                        全屏首图宫格 ({expandedIpBooths.length}摊)
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => onAddIpCentroidToRoute(group)}
                         className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300"
                       >
@@ -602,57 +666,96 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
                       </div>
                     )}
 
-                    {/* Direct Inline Booth List right inside this IP card! */}
+                    {/* Direct Inline Booth Cover Grid / Ordered List right inside this IP card! */}
                     <div className="space-y-1.5">
-                      <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300">
-                        旗下摊位（共 {expandedIpBooths.length} 摊 · 点击看刊物大图与地图定位）：
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">
+                          旗下摊位（共 {expandedIpBooths.length} 摊 · 按摊号顺序）：
+                        </span>
+                        <div className="inline-flex rounded-md border border-slate-200 bg-white overflow-hidden dark:border-slate-700 dark:bg-slate-800">
+                          <button
+                            type="button"
+                            onClick={() => setBoothDisplayMode('grid')}
+                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-bold ${
+                              boothDisplayMode === 'grid'
+                                ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                                : 'text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            <LayoutGrid className="h-2.5 w-2.5" />
+                            首图
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setBoothDisplayMode('list')}
+                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-bold ${
+                              boothDisplayMode === 'list'
+                                ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                                : 'text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            <List className="h-2.5 w-2.5" />
+                            列表
+                          </button>
+                        </div>
                       </div>
-                      <div className="space-y-1 max-h-[300px] overflow-y-auto pr-0.5">
-                        {expandedIpBooths.slice(0, inlineLimit).map((booth) => {
-                          const added = routeBoothSet.has(booth.c);
-                          const bSec = sections[booth.si];
-                          return (
-                            <div
-                              key={booth.c}
-                              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 hover:border-sky-400 transition dark:border-slate-700/80 dark:bg-slate-800/80"
-                            >
-                              <button
-                                type="button"
-                                onClick={() => onLocateBooth(booth)}
-                                className="min-w-0 flex-1 text-left"
+                      <div className="max-h-[380px] overflow-y-auto pr-0.5 space-y-1.5">
+                        {boothDisplayMode === 'grid' ? (
+                          <BoothCoverGrid
+                            booths={expandedIpBooths.slice(0, inlineLimit)}
+                            sections={sections}
+                            routeBoothSet={routeBoothSet}
+                            layout="sidebar"
+                            onOpenBooth={onLocateBooth}
+                            onToggleRoute={onToggleBoothInRoute}
+                          />
+                        ) : (
+                          expandedIpBooths.slice(0, inlineLimit).map((booth) => {
+                            const added = routeBoothSet.has(booth.c);
+                            const bSec = sections[booth.si];
+                            return (
+                              <div
+                                key={booth.c}
+                                className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 hover:border-sky-400 transition dark:border-slate-700/80 dark:bg-slate-800/80"
                               >
-                                <div className="flex items-center gap-1.5">
-                                  <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
-                                    {booth.c}
-                                  </span>
-                                  <span className="text-[11px] font-bold text-slate-900 dark:text-white truncate">
-                                    {booth.sn || booth.cn || booth.c}
-                                  </span>
-                                </div>
-                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                                  {HALL_BY_KEY[booth.h].shortLabel}
-                                  {booth.cn && booth.cn !== booth.sn ? ` · 社团:${booth.cn}` : ''}
-                                  {bSec?.raw && bSec.raw.includes('-') ? ` · ${bSec.raw.split('-').slice(1).join('-')}` : ''}
-                                </div>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onToggleBoothInRoute(booth)}
-                                className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-bold transition ${
-                                  added
-                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
-                                    : 'bg-slate-100 text-slate-700 hover:bg-sky-600 hover:text-white dark:bg-slate-700 dark:text-slate-200'
-                                }`}
-                              >
-                                {added ? '已加' : '+路线'}
-                              </button>
-                            </div>
-                          );
-                        })}
+                                <button
+                                  type="button"
+                                  onClick={() => onLocateBooth(booth)}
+                                  className="min-w-0 flex-1 text-left"
+                                >
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                                      {booth.c}
+                                    </span>
+                                    <span className="text-[11px] font-bold text-slate-900 dark:text-white truncate">
+                                      {booth.sn || booth.cn || booth.c}
+                                    </span>
+                                  </div>
+                                  <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                    {HALL_BY_KEY[booth.h].shortLabel}
+                                    {booth.cn && booth.cn !== booth.sn ? ` · 社团:${booth.cn}` : ''}
+                                    {bSec?.raw && bSec.raw.includes('-') ? ` · ${bSec.raw.split('-').slice(1).join('-')}` : ''}
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleBoothInRoute(booth)}
+                                  className={`shrink-0 rounded-md px-2 py-1 text-[10px] font-bold transition ${
+                                    added
+                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                      : 'bg-slate-100 text-slate-700 hover:bg-sky-600 hover:text-white dark:bg-slate-700 dark:text-slate-200'
+                                  }`}
+                                >
+                                  {added ? '已加' : '+路线'}
+                                </button>
+                              </div>
+                            );
+                          })
+                        )}
                         {expandedIpBooths.length > inlineLimit && (
                           <button
                             type="button"
-                            onClick={() => setInlineLimit((n) => n + 40)}
+                            onClick={() => setInlineLimit((n) => n + 24)}
                             className="w-full rounded-lg border border-slate-200 bg-white py-1.5 text-[11px] font-bold text-sky-700 hover:border-sky-400 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300"
                           >
                             展开更多摊位（还有 {expandedIpBooths.length - inlineLimit} 摊）
