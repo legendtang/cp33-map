@@ -23,6 +23,7 @@ import {
   requestWorkHeats,
 } from '../lib/workHeatCache';
 import { HALL_BY_KEY } from '../lib/venue';
+import { optimizeCoverThumb } from '../lib/imageUrl';
 
 interface BoothCoverTileProps {
   booth: CompactBooth;
@@ -213,7 +214,7 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
           title={`点击预览：${work.name}${typeof hot === 'number' ? `（热度 ${hot}）` : ''}`}
         >
           <img
-            src={work.cover}
+            src={optimizeCoverThumb(work.cover)}
             alt={work.name}
             loading="lazy"
             decoding="async"

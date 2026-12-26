@@ -19,6 +19,7 @@ import {
   type CircleWorksResult,
 } from '../lib/circleWorksCache';
 import { formatHeatCount, getCachedWorkHeat, requestWorkHeats } from '../lib/workHeatCache';
+import { optimizeCoverThumb } from '../lib/imageUrl';
 import { HALL_BY_KEY } from '../lib/venue';
 
 interface CartEntry {
@@ -145,7 +146,7 @@ const CartItemCard: React.FC<CartItemCardProps> = React.memo(
         >
           {coverUrl ? (
             <img
-              src={coverUrl}
+              src={optimizeCoverThumb(coverUrl)}
               alt={displayTitle}
               loading="lazy"
               decoding="async"

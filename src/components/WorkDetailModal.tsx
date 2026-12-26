@@ -20,6 +20,11 @@ import {
 } from 'lucide-react';
 import type { LiveWork, WorkDetail } from '../types';
 import { setCachedWorkHeat } from '../lib/workHeatCache';
+import {
+  optimizeCoverThumb,
+  optimizeLightboxImage,
+  optimizePreviewImage,
+} from '../lib/imageUrl';
 
 interface WorkDetailModalProps {
   /** Current work to preview (null when switching to a booth that is loading or has 0 works) */
@@ -122,7 +127,8 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
   const [loading, setLoading] = useState(Boolean(work && !detailCache.has(work.id) && work.id > 0));
   const [imgIdx, setImgIdx] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
-  const [lightboxScale, setLightboxScale] = useState<'fit' | 'actual'>('fit');
+  const [lightboxScale, setLightboxScale] = useState<'fit' | 'width' | 'zoom'>('fit');
+  const [isTallPoster, setIsTallPoster] = useState(false);
   const touchSwipeRef = useRef<{ x: number; y: number; t: number; swiped: boolean }>({
     x: 0,
     y: 0,
@@ -138,6 +144,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
     setImgIdx(0);
     setLightboxOpen(false);
     setLightboxScale('fit');
+    setIsTallPoster(false);
     if (!work) {
       setDetail(null);
       setLoading(false);
@@ -237,9 +244,9 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
           e.stopPropagation();
           if (!lightboxOpen) {
             setLightboxOpen(true);
-            setLightboxScale('fit');
+            setLightboxScale(isTallPoster ? 'width' : 'fit');
           } else {
-            setLightboxScale((s) => (s === 'fit' ? 'actual' : 'fit'));
+            setLightboxScale((s) => (s === 'fit' ? 'width' : s === 'width' ? 'zoom' : 'fit'));
           }
         }
         return;
@@ -513,7 +520,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                   }
                   if (activeImg) {
                     setLightboxOpen(true);
-                    setLightboxScale('fit');
+                    setLightboxScale(isTallPoster ? 'width' : 'fit');
                   }
                 }}
                 onTouchStart={(e) => {
@@ -550,8 +557,13 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
               >
                 {activeImg ? (
                   <img
-                    src={activeImg}
+                    src={optimizePreviewImage(activeImg)}
                     alt={`${work.name} 预览图 ${imgIdx + 1}`}
+                    onLoad={(e) => {
+                      const img = e.currentTarget;
+                      const tall = img.naturalWidth > 0 && img.naturalHeight / img.naturalWidth > 2.2;
+                      setIsTallPoster(tall);
+                    }}
                     className="max-h-[46dvh] md:max-h-[70dvh] max-w-full object-contain rounded-lg shadow-md"
                   />
                 ) : (
@@ -617,13 +629,13 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                       onClick={(e) => {
                         e.stopPropagation();
                         setLightboxOpen(true);
-                        setLightboxScale('fit');
+                        setLightboxScale(isTallPoster ? 'width' : 'fit');
                       }}
                       className="inline-flex items-center gap-1 rounded-full bg-slate-900/80 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-600 transition shadow"
-                      title="弹出独立全屏大图浮层（支持 1:1 原尺寸无遮挡浏览，快捷键 Enter）"
+                      title="弹出独立全屏大图浮层（长图自动适宽顺滑滚动，快捷键 Enter）"
                     >
                       <Maximize2 className="h-3.5 w-3.5" />
-                      全屏大图
+                      {isTallPoster ? '长图阅读' : '全屏大图'}
                     </button>
                   </div>
                 )}
@@ -643,7 +655,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                           : 'border-slate-200 dark:border-slate-700 opacity-70 hover:opacity-100'
                       }`}
                     >
-                      <img src={u} alt={`缩略图 ${idx + 1}`} loading="lazy" className="h-full w-full object-contain" />
+                      <img src={optimizeCoverThumb(u)} alt={`缩略图 ${idx + 1}`} loading="lazy" className="h-full w-full object-contain" />
                       <span className="absolute bottom-0.5 right-0.5 rounded bg-slate-900/80 px-1 text-[9px] font-bold text-white">
                         {idx === 0 ? '封' : idx}
                       </span>
@@ -855,7 +867,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
       {/* Dedicated Unobstructed Fullscreen Image Lightbox Overlay (z-[120]) */}
       {lightboxOpen && activeImg && (
         <div
-          className="fixed inset-0 z-[120] flex flex-col bg-black/95 text-white"
+          className="fixed inset-0 z-[120] flex flex-col bg-black/95 text-white overscroll-none"
           role="dialog"
           aria-modal="true"
           aria-label="全屏原图浮层"
@@ -867,7 +879,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
           }}
         >
           {/* Floating Pinned Top Control Bar (never scrolls away, safe-area aware) */}
-          <div className="flex items-center justify-between gap-2 border-b border-white/15 bg-black/80 px-3 sm:px-5 pb-2.5 pt-[max(0.65rem,env(safe-area-inset-top))] backdrop-blur shrink-0">
+          <div className="flex items-center justify-between gap-2 border-b border-white/15 bg-black/85 px-3 sm:px-5 pb-2.5 pt-[max(0.65rem,env(safe-area-inset-top))] backdrop-blur shrink-0">
             <div className="min-w-0 flex-1 flex items-center gap-2">
               {images.length > 1 && (
                 <span className="shrink-0 rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-bold">
@@ -880,28 +892,39 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setLightboxScale((s) => (s === 'fit' ? 'actual' : 'fit'))}
-                className={`inline-flex h-9 sm:h-8 items-center gap-1 rounded-xl border px-3 text-xs font-bold transition ${
-                  lightboxScale === 'actual'
-                    ? 'border-sky-400 bg-sky-500 text-slate-950'
-                    : 'border-white/25 bg-white/10 text-white hover:bg-white/20'
-                }`}
-                title="在适配全屏与 1:1 原始像素尺寸之间切换 (快捷键 Enter)"
+              <div className="inline-flex rounded-xl border border-white/25 bg-white/10 overflow-hidden text-[11px] font-bold">
+                {(
+                  [
+                    { id: 'fit', label: '适屏' },
+                    { id: 'width', label: '适宽长图' },
+                    { id: 'zoom', label: '放大' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setLightboxScale(m.id)}
+                    className={`h-9 sm:h-8 px-2.5 transition ${
+                      lightboxScale === m.id
+                        ? 'bg-sky-500 text-slate-950'
+                        : 'text-white/90 hover:bg-white/15'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+
+              <a
+                href={activeImg}
+                target="_blank"
+                rel="noreferrer"
+                className="hidden sm:inline-flex h-8 items-center gap-1 rounded-xl border border-white/20 bg-white/10 px-2.5 text-[11px] font-semibold text-white/85 hover:bg-white/20"
+                title="在新标签页打开未压缩原始文件"
               >
-                {lightboxScale === 'actual' ? (
-                  <>
-                    <Minimize2 className="h-3.5 w-3.5" />
-                    适配全屏
-                  </>
-                ) : (
-                  <>
-                    <Maximize2 className="h-3.5 w-3.5" />
-                    1:1 原尺寸
-                  </>
-                )}
-              </button>
+                原文件
+                <ExternalLink className="h-3 w-3" />
+              </a>
 
               <button
                 type="button"
@@ -918,9 +941,9 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
             </div>
           </div>
 
-          {/* Full-Viewport Scrollable Canvas */}
+          {/* Full-Viewport Scrollable Canvas (overscroll-contain blocks mobile pull-to-refresh) */}
           <div
-            className="relative flex-1 min-h-0 overflow-auto"
+            className="relative flex-1 min-h-0 overflow-auto overscroll-contain touch-pan-x touch-pan-y"
             onClick={(e) => {
               if (e.target === e.currentTarget) {
                 setLightboxOpen(false);
@@ -930,8 +953,10 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
           >
             <div
               className={
-                lightboxScale === 'actual'
-                  ? 'inline-flex min-w-full min-h-full items-start justify-start p-4'
+                lightboxScale === 'zoom'
+                  ? 'inline-flex min-w-full min-h-full items-start justify-start p-3'
+                  : lightboxScale === 'width'
+                  ? 'flex min-h-full w-full items-start justify-center p-2 sm:p-4'
                   : 'flex h-full w-full items-center justify-center p-3 sm:p-5'
               }
               onClick={(e) => {
@@ -942,15 +967,24 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
               }}
             >
               <img
-                src={activeImg}
-                alt={`${workTitle} 原图 ${imgIdx + 1}`}
+                src={optimizeLightboxImage(activeImg)}
+                alt={`${workTitle} 高清大图 ${imgIdx + 1}`}
+                onLoad={(e) => {
+                  const img = e.currentTarget;
+                  if (img.naturalWidth > 0 && img.naturalHeight / img.naturalWidth > 2.2) {
+                    setIsTallPoster(true);
+                    setLightboxScale((cur) => (cur === 'fit' ? 'width' : cur));
+                  }
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setLightboxScale((s) => (s === 'fit' ? 'actual' : 'fit'));
+                  setLightboxScale((s) => (s === 'fit' ? 'width' : s === 'width' ? 'zoom' : 'fit'));
                 }}
                 className={
-                  lightboxScale === 'actual'
-                    ? 'max-w-none w-auto h-auto cursor-zoom-out rounded shadow-2xl mx-auto'
+                  lightboxScale === 'zoom'
+                    ? 'max-w-none w-[175vw] sm:w-[1080px] h-auto cursor-zoom-out rounded shadow-2xl mx-auto'
+                    : lightboxScale === 'width'
+                    ? 'w-full max-w-[960px] h-auto cursor-zoom-in rounded shadow-2xl'
                     : 'max-w-[96vw] max-h-[82dvh] object-contain cursor-zoom-in rounded shadow-2xl'
                 }
               />
@@ -966,6 +1000,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                     e.stopPropagation();
                     setImgIdx((i) => Math.max(0, i - 1));
                     setLightboxScale('fit');
+                    setIsTallPoster(false);
                   }}
                   className="fixed left-3 top-1/2 -translate-y-1/2 z-[125] flex h-11 w-11 items-center justify-center rounded-full bg-black/70 border border-white/20 text-white shadow-lg hover:bg-black disabled:opacity-20"
                   aria-label="上一张原图"
@@ -979,6 +1014,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                     e.stopPropagation();
                     setImgIdx((i) => Math.min(images.length - 1, i + 1));
                     setLightboxScale('fit');
+                    setIsTallPoster(false);
                   }}
                   className="fixed right-3 top-1/2 -translate-y-1/2 z-[125] flex h-11 w-11 items-center justify-center rounded-full bg-black/70 border border-white/20 text-white shadow-lg hover:bg-black disabled:opacity-20"
                   aria-label="下一张原图"

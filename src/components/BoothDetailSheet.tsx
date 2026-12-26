@@ -24,6 +24,7 @@ import type { ActivityItem, CompactBooth, LiveWork, SectionInfo } from '../types
 import { HALL_BY_KEY, translateBoothCode } from '../lib/venue';
 import { fetchCircleWorks, getCachedCircleWorks } from '../lib/circleWorksCache';
 import { formatHeatCount, getCachedWorkHeat, requestWorkHeats } from '../lib/workHeatCache';
+import { optimizeCoverThumb } from '../lib/imageUrl';
 import { WorkDetailModal } from './WorkDetailModal';
 
 interface BoothDetailSheetProps {
@@ -482,7 +483,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
                       >
                         {w.cover ? (
                           <img
-                            src={w.cover}
+                            src={optimizeCoverThumb(w.cover)}
                             alt={w.name}
                             loading="lazy"
                             decoding="async"
@@ -571,7 +572,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
                   {w.cover ? (
                     <div className="relative h-22 w-16 shrink-0 overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-700">
                       <img
-                        src={w.cover}
+                        src={optimizeCoverThumb(w.cover)}
                         alt={w.name}
                         loading="lazy"
                         className="h-full w-full object-contain"
