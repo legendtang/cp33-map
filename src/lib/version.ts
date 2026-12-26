@@ -1,7 +1,17 @@
-export const APP_VERSION = 'v3.10';
+export const APP_VERSION = 'v3.11';
 export const APP_VERSION_STORAGE_KEY = 'cp33_seen_version_v1';
 
 export const APP_CHANGELOG: Array<{ version: string; summary: string; bullets: string[] }> = [
+  {
+    version: 'v3.11',
+    summary: '接入商业/企业展台官方预约情报 · 精确 CP33 参展刊物与 227 部官方试阅补全',
+    bullets: [
+      '全部 226 个商业/企业摊位新增展区等级标牌，8 个开启官方预约的主展台（133 个场次）直接展示海报大图、DAY1/DAY2 时间表、嘉宾场次、限制规则与实时余量刷新',
+      '活动日程面板新增「企业预约」标签页，一键定位所有官方预约企业展台并加入逛展路线',
+      '同人摊位刊物默认改走精确 CP33 参展接口（支持登录后增强规格与试阅图），不再混入历届旧本，同时支持一键切换「全部历史」',
+      '同步接入 227 部 CP33 官方漫画试阅作品（134 个摊位，含多图预览与想买数），自动补全封面墙与摊位详情',
+    ],
+  },
   {
     version: 'v3.10',
     summary: '自由设置不同出发起点（普票 / VIP / COS / 场内任意馆与摊位）· 全局最优排线',

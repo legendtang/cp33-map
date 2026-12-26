@@ -69,12 +69,22 @@ function parseRawDetail(r: any, fallback: LiveWork): WorkDetail {
       if (u && !images.includes(u)) images.push(u);
     }
   }
+  if (Array.isArray(fallback.samplePics)) {
+    for (const u of fallback.samplePics) {
+      if (u && !images.includes(u)) images.push(u);
+    }
+  }
   const extras: Array<{ name: string; value: string }> = [];
   if (Array.isArray(r?.doujinshiExtraList)) {
     for (const ex of r.doujinshiExtraList) {
       const name = String(ex?.extraName || '').trim();
       const value = String(ex?.extraContent || '').trim();
       if (name && value) extras.push({ name, value });
+    }
+  }
+  if (extras.length === 0 && Array.isArray(fallback.extras)) {
+    for (const ex of fallback.extras) {
+      if (ex?.name && ex?.value) extras.push(ex);
     }
   }
   const authors: string[] = [];

@@ -11,10 +11,17 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
-import type { CompactBooth, LiveWork, SectionInfo } from '../types';
+import type {
+  CommercialExtraData,
+  CompactBooth,
+  Cp33SamplesData,
+  LiveWork,
+  SectionInfo,
+} from '../types';
 import {
   fetchCircleWorks,
   getCachedCircleWorks,
+  mergeSampleWorksIntoList,
   type CircleWorksResult,
 } from '../lib/circleWorksCache';
 import {
@@ -30,6 +37,8 @@ import { optimizeCoverThumb } from '../lib/imageUrl';
 interface BoothCoverTileProps {
   booth: CompactBooth;
   section?: SectionInfo;
+  commercialExtra?: CommercialExtraData | null;
+  cp33Samples?: Cp33SamplesData | null;
   inRoute: boolean;
   compact?: boolean;
   recentOnly?: boolean;
@@ -44,6 +53,8 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
   ({
     booth,
     section,
+    commercialExtra,
+    cp33Samples,
     inRoute,
     compact = false,
     recentOnly = true,
@@ -110,7 +121,26 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
       };
     }, [visible, result, booth.cid]);
 
-    const allWorks = result?.works || [];
+    const allWorks = useMemo(() => {
+      const base = mergeSampleWorksIntoList(result?.works || [], cp33Samples?.byBooth?.[booth.c]);
+      if (base.length > 0 || booth.com !== 1) return base;
+      const bg = commercialExtra?.bookingsByBooth?.[booth.c.toUpperCase()];
+      if (!bg || bg.covers.length === 0) return base;
+      return bg.covers.map((cover, idx) => ({
+        id: -(idx + 1),
+        name: bg.projects[idx] || bg.projects[0] || booth.sn || booth.c,
+        type: '企业预约海报',
+        theme: commercialExtra?.tiers?.[booth.c] || '企业展台',
+        tags: [],
+        intro: bg.sessions[0]?.detail || '',
+        cover,
+        saleStatus: 3,
+        authors: [],
+        cppUrl: 'https://cp.allcpp.cn/mobile/event/appointment?eventMainId=7454',
+        confirmedCp33: true,
+        source: 'event' as const,
+      }));
+    }, [result?.works, cp33Samples, booth.c, booth.com, booth.sn, commercialExtra]);
     // Filter to CP33 / recent works by default so ancient out-of-print books never crowd out current releases.
     // If a booth has 0 recent works on CPP, fall back to its historical works and display a clear "往届" warning.
     const { activeWorks, isHistoricalFallback, recentCount } = useMemo(() => {
@@ -453,6 +483,8 @@ BoothCoverTile.displayName = 'BoothCoverTile';
 interface BoothCoverGridProps {
   booths: CompactBooth[];
   sections: SectionInfo[];
+  commercialExtra?: CommercialExtraData | null;
+  cp33Samples?: Cp33SamplesData | null;
   routeBoothSet: Set<string>;
   layout?: 'sidebar' | 'gallery';
   recentOnly?: boolean;
@@ -467,6 +499,8 @@ interface BoothCoverGridProps {
 export const BoothCoverGrid: React.FC<BoothCoverGridProps> = ({
   booths,
   sections,
+  commercialExtra,
+  cp33Samples,
   routeBoothSet,
   layout = 'sidebar',
   recentOnly: recentOnlyProp,
@@ -520,6 +554,8 @@ export const BoothCoverGrid: React.FC<BoothCoverGridProps> = ({
             key={booth.c}
             booth={booth}
             section={sections[booth.si]}
+            commercialExtra={commercialExtra}
+            cp33Samples={cp33Samples}
             inRoute={routeBoothSet.has(booth.c)}
             compact={layout === 'sidebar'}
             recentOnly={effectiveRecentOnly}
@@ -540,6 +576,8 @@ interface BoothCoverGalleryModalProps {
   subtitle?: string;
   booths: CompactBooth[];
   sections: SectionInfo[];
+  commercialExtra?: CommercialExtraData | null;
+  cp33Samples?: Cp33SamplesData | null;
   routeBoothSet: Set<string>;
   onOpenBooth: (booth: CompactBooth) => void;
   onOpenWorkPreview?: (booth: CompactBooth, works: LiveWork[], index: number) => void;
@@ -552,6 +590,8 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
   subtitle,
   booths,
   sections,
+  commercialExtra,
+  cp33Samples,
   routeBoothSet,
   onOpenBooth,
   onOpenWorkPreview,
@@ -696,6 +736,8 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
               <BoothCoverGrid
                 booths={visibleBooths}
                 sections={sections}
+                commercialExtra={commercialExtra}
+                cp33Samples={cp33Samples}
                 routeBoothSet={routeBoothSet}
                 layout="gallery"
                 recentOnly={recentOnly}

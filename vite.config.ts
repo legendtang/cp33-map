@@ -12,9 +12,12 @@ export default defineConfig({
         rewrite: (path) => {
           const url = new URL(path, 'http://localhost');
           const circleId = url.searchParams.get('circleId') || '';
+          const scope = url.searchParams.get('scope') || 'cp33';
           const page = url.searchParams.get('page') || '1';
           const pageSize = url.searchParams.get('pageSize') || '30';
-          return `/mobilepage/circle/allBenZi.do?circle_id=${encodeURIComponent(circleId)}&sub_event_id=8244&page=${encodeURIComponent(page)}&pageSize=${encodeURIComponent(pageSize)}`;
+          const endpoint =
+            scope === 'all' ? '/mobilepage/circle/allBenZi.do' : '/allcpp/circle/allEventBenZi.do';
+          return `${endpoint}?circle_id=${encodeURIComponent(circleId)}&sub_event_id=8244&page=${encodeURIComponent(page)}&pageSize=${encodeURIComponent(pageSize)}`;
         },
       },
       '/api/work-detail': {
