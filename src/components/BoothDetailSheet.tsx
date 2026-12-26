@@ -24,7 +24,12 @@ import type { ActivityItem, CompactBooth, LiveWork, SectionInfo } from '../types
 import { HALL_BY_KEY, translateBoothCode } from '../lib/venue';
 import { isSyntheticSectionRaw } from '../lib/ipCatalog';
 import { fetchCircleWorks, getCachedCircleWorks } from '../lib/circleWorksCache';
-import { formatHeatCount, getCachedWorkHeat, requestWorkHeats } from '../lib/workHeatCache';
+import {
+  compareWorksByHeatThenNewest,
+  formatHeatCount,
+  getCachedWorkHeat,
+  requestWorkHeats,
+} from '../lib/workHeatCache';
 import { optimizeCoverThumb } from '../lib/imageUrl';
 import { WorkDetailModal } from './WorkDetailModal';
 
@@ -73,7 +78,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [workFilter, setWorkFilter] = useState('');
   const [worksViewMode, setWorksViewMode] = useState<'grid' | 'list'>('grid');
-  const [sortByHeat, setSortByHeat] = useState(false);
+  const [sortByHeat, setSortByHeat] = useState(true);
   const [workHeats, setWorkHeats] = useState<Record<number, number>>({});
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewWorkIdx, setPreviewWorkIdx] = useState(0);
@@ -156,13 +161,13 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
             w.theme.toLowerCase().includes(q) ||
             w.tags.some((t) => t.toLowerCase().includes(q))
         );
-    if (!sortByHeat) return base;
+    if (!sortByHeat) {
+      return base.slice().sort((a, b) => b.id - a.id);
+    }
     return base
       .slice()
-      .sort(
-        (a, b) =>
-          (workHeats[b.id] ?? getCachedWorkHeat(b.id) ?? -1) -
-          (workHeats[a.id] ?? getCachedWorkHeat(a.id) ?? -1)
+      .sort((a, b) =>
+        compareWorksByHeatThenNewest(a, b, (id) => workHeats[id] ?? getCachedWorkHeat(id))
       );
   }, [works, workFilter, sortByHeat, workHeats]);
 
@@ -383,10 +388,10 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
                         ? 'border-amber-500 bg-amber-500 text-slate-950'
                         : 'border-slate-200 bg-white text-slate-600 hover:border-amber-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                     }`}
-                    title="按 CPP 刊物热度从高到低排序"
+                    title={sortByHeat ? '当前：热度优先，其次最新（点此切换为仅按最新）' : '当前：仅按最新（点此切换为热度优先）'}
                   >
                     <Flame className="h-3 w-3" />
-                    {sortByHeat ? '热度↓' : '热度'}
+                    {sortByHeat ? '热度↓' : '按最新'}
                   </button>
                   <div className="inline-flex rounded-lg border border-slate-200 bg-white overflow-hidden dark:border-slate-700 dark:bg-slate-800">
                     <button

@@ -19,6 +19,21 @@ export function formatHeatCount(hot: number): string {
   return String(Math.round(hot));
 }
 
+/** Sort works by CPP heat descending, then newest first (monotonic auto-increment doujinshiID DESC) */
+export function compareWorksByHeatThenNewest(
+  a: { id: number },
+  b: { id: number },
+  getHeat: (id: number) => number | undefined
+): number {
+  const ha = getHeat(a.id);
+  const hb = getHeat(b.id);
+  const aHas = typeof ha === 'number';
+  const bHas = typeof hb === 'number';
+  if (aHas && bHas && ha !== hb) return hb - ha;
+  if (aHas !== bHas) return aHas ? -1 : 1;
+  return b.id - a.id;
+}
+
 export function getCachedWorkHeat(id: number): number | undefined {
   if (!id || id <= 0) return undefined;
   return heatCache.get(id);

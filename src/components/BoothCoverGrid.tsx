@@ -18,6 +18,7 @@ import {
   type CircleWorksResult,
 } from '../lib/circleWorksCache';
 import {
+  compareWorksByHeatThenNewest,
   formatHeatCount,
   getCachedWorkHeat,
   requestWorkHeats,
@@ -107,16 +108,26 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
     }, [visible, result, booth.cid]);
 
     const allWorks = result?.works || [];
-    // Collect works that actually have valid cover URLs (keep original index into allWorks for direct preview)
+    // Sort all works of this booth by Heat DESC, then Newest (doujinshiID DESC)
+    const sortedWorks = useMemo(() => {
+      if (allWorks.length <= 1) return allWorks;
+      return allWorks
+        .slice()
+        .sort((a, b) =>
+          compareWorksByHeatThenNewest(a, b, (id) => heatMap[id] ?? getCachedWorkHeat(id))
+        );
+    }, [allWorks, heatMap]);
+
+    // Collect works that actually have valid cover URLs (preserving index in sortedWorks for preview)
     const coverWorks = useMemo(() => {
       const list: Array<{ work: LiveWork; origIndex: number }> = [];
-      allWorks.forEach((w, idx) => {
+      sortedWorks.forEach((w, idx) => {
         if (w.cover && !failedCovers.has(w.id || idx)) {
           list.push({ work: w, origIndex: idx });
         }
       });
       return list;
-    }, [allWorks, failedCovers]);
+    }, [sortedWorks, failedCovers]);
 
     const pageCount = Math.max(1, Math.ceil(coverWorks.length / 4));
     const currentPage = (localPageOffset + globalCycleEpoch) % pageCount;
@@ -133,11 +144,23 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
       return slice;
     }, [coverWorks, currentPage]);
 
-    // Request real CPP doujinshiHotCount for the visible collage works (batched & edge-cached)
-    const visibleWorkIdsKey = visibleSlice.map((s) => s.work.id).join(',');
+    // Request real CPP doujinshiHotCount for up to 16 works of this booth (1 batched edge-cached request!)
+    // so the hottest works automatically rise to Page 1 of the 2x2 mosaic instead of only checking slots 0..3.
+    const candidateWorkIdsKey = useMemo(
+      () =>
+        allWorks
+          .filter((w) => w.cover && w.id > 0)
+          .slice(0, 16)
+          .map((w) => w.id)
+          .join(','),
+      [allWorks]
+    );
     useEffect(() => {
-      if (!visible || visibleSlice.length === 0) return;
-      const ids = visibleSlice.map((s) => s.work.id).filter((id) => id > 0);
+      if (!visible || !candidateWorkIdsKey) return;
+      const ids = candidateWorkIdsKey
+        .split(',')
+        .map((s) => Number(s))
+        .filter((id) => id > 0);
       if (ids.length === 0) return;
 
       // Seed immediately from synchronous cache
@@ -158,7 +181,7 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
         setHeatMap((prev) => (prev[id] === hot ? prev : { ...prev, [id]: hot }));
       });
       return cancel;
-    }, [visible, visibleWorkIdsKey]);
+    }, [visible, candidateWorkIdsKey]);
 
     // Compute peak heat across known works in this booth and report to parent (for gallery heat sorting)
     const peakHeat = useMemo(() => {
@@ -195,8 +218,8 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
         swipeRef.current.swiped = false;
         return;
       }
-      if (onOpenWorkPreview && allWorks.length > 0) {
-        onOpenWorkPreview(booth, allWorks, origIndex);
+      if (onOpenWorkPreview && sortedWorks.length > 0) {
+        onOpenWorkPreview(booth, sortedWorks, origIndex);
       } else {
         onOpenBooth(booth);
       }
