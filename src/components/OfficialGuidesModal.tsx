@@ -38,6 +38,54 @@ const OFFICIAL_GUIDES = [
     desc: '15:00-19:00 P2/北广场发车：虹桥火车站专线及周边商圈短驳',
     url: 'https://imagecdn3.allcpp.cn/upload/2026/12/ab1d0e78-ede3-4617-9bb3-24d4961608e1.jpg?image_process=format,jpg',
   },
+  {
+    id: 'hall-overview',
+    label: '官方总览原图',
+    desc: 'ALLCPP 官宣四叶草 1.1–8.1 馆排号总图与地铁/停车场方位',
+    url: 'https://imagecdn3.allcpp.cn/upload/2026/12/a06a2bb3-947b-43cf-bc98-5a6c25ef70c3.jpg?image_process=format,jpg',
+  },
+  {
+    id: 'hall-1',
+    label: '1.1 同人壹馆',
+    desc: '1.1 馆官方高清摊位原图（罗德岛 / 创摊 / 原创游戏区）',
+    url: 'https://imagecdn3.allcpp.cn/upload/2026/12/97c4faf7-2424-4515-b637-7c0172462d10.jpg?image_process=format,jpg',
+  },
+  {
+    id: 'hall-2',
+    label: '2.1 同人贰馆',
+    desc: '2.1 馆官方高清摊位原图与跨馆连廊入口标注',
+    url: 'https://imagecdn3.allcpp.cn/upload/2026/12/9dd5d096-7c93-4131-80d7-c512d5ef1749.jpg?image_process=format,jpg',
+  },
+  {
+    id: 'hall-3',
+    label: '3.1 同人叁馆',
+    desc: '3.1 馆官方高清摊位原图与专区分布标注',
+    url: 'https://imagecdn3.allcpp.cn/upload/2026/12/d8fd8a69-55a2-4a05-a533-f4c9055c4c81.jpg?image_process=format,jpg',
+  },
+  {
+    id: 'hall-4',
+    label: '4.1 同人肆馆',
+    desc: '4.1 馆官方高清摊位原图（欧美联盟 / CPC / 无差别同人站）',
+    url: 'https://imagecdn3.allcpp.cn/upload/2026/12/bad258a2-abe6-41bd-90f8-81d2f09bcfac.jpg?image_process=format,jpg',
+  },
+  {
+    id: 'hall-5',
+    label: '5.1 企业伍馆',
+    desc: '5.1 企业馆官方高清摊位原图（bilibili CPS75 / CPB / 企业展台）',
+    url: 'https://imagecdn3.allcpp.cn/upload/2026/12/2c76ac5f-8546-4656-bf5e-b7c4b9d04224.jpg?image_process=format,jpg',
+  },
+  {
+    id: 'hall-6',
+    label: '6.1 企业陆馆',
+    desc: '6.1 企业馆官方高清摊位原图（古艺造物场 CPS33 / FF14 CPS32 / 王者荣耀 CPS31 / CPA / 寄包处）',
+    url: 'https://imagecdn3.allcpp.cn/upload/2026/12/54123c5d-b68a-41cb-b321-6382e4ec9fef.jpg?image_process=format,jpg',
+  },
+  {
+    id: 'hall-8',
+    label: '8.1 同人捌馆',
+    desc: '8.1 馆官方高清摊位原图（miHoYo / CPG01）',
+    url: 'https://imagecdn3.allcpp.cn/upload/2026/12/772ef4a2-9dd9-4feb-9634-2a013c71132c.jpg?image_process=format,jpg',
+  },
 ];
 
 export const OfficialGuidesModal: React.FC<OfficialGuidesModalProps> = ({ initialTab = 'entry', onClose }) => {

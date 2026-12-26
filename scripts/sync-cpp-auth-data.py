@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import html
 import json
 import os
 import re
@@ -33,6 +34,22 @@ EVENT_MAIN_ID = 7454
 IMAGE_CDN = "https://imagecdn3.allcpp.cn/upload"
 
 BOOTH_CODE_RE = re.compile(r"(?<![A-Za-z0-9])(CP[ABCGS]\d{2})(?![0-9])", re.I)
+
+# High-precision extractor for CP33 booth codes mentioned in ALLCPP promo posts/captions
+PROMO_HALL_MAP = {
+    "1.1": "壹", "1": "壹", "一": "壹", "壹": "壹",
+    "2.1": "贰", "2": "贰", "二": "贰", "贰": "贰",
+    "3.1": "叁", "3": "叁", "三": "叁", "叁": "叁",
+    "4.1": "肆", "4": "肆", "四": "肆", "肆": "肆",
+    "5.1": "伍", "5": "伍", "五": "伍", "伍": "伍",
+    "6.1": "陆", "6": "陆", "六": "陆", "陆": "陆",
+    "8.1": "捌", "8": "捌", "八": "捌", "捌": "捌",
+}
+PROMO_BOOTH_RE = re.compile(
+    r"(?<![A-Za-z0-9])(CP[ABCGS]\d{2}|创\d{1,3}|游[A-Za-z]?\d{1,3}|[壹贰叁肆伍陆捌][A-Za-z甲乙丙丁戊己庚辛壬癸]\d{1,3})(?![0-9])"
+    r"|([1234568](?:\.1)?|[一二三四五六八])(?:号?馆|[Hh])[\s\-_·:：—【\[（(]*([A-Za-z甲乙丙丁戊己庚辛壬癸])[\s\-]*(\d{1,3})(?![0-9])"
+)
+HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 # Explicit verified fallback map when booking location text uses booth name instead of code
 LOCATION_ALIAS_MAP = {
@@ -370,6 +387,240 @@ def fetch_cp33_samples(cli: httpx.Client, valid_codes: set[str]) -> dict[str, An
     }
 
 
+def extract_promo_booth_codes(text: str, valid_codes: set[str]) -> list[str]:
+    found: list[str] = []
+    for m in PROMO_BOOTH_RE.finditer(text or ""):
+        if m.group(1):
+            tok = m.group(1)
+            if tok[:2].upper() == "CP":
+                tok = tok.upper()
+            elif len(tok) >= 2 and tok[0] in "壹贰叁肆伍陆捌":
+                tok = tok[0] + tok[1].upper() + tok[2:]
+            elif tok.startswith("游") and len(tok) >= 2 and tok[1].isalpha():
+                tok = "游" + tok[1].upper() + tok[2:]
+            cands = [tok]
+            if tok.startswith("创") and len(tok[1:]) < 3:
+                cands.append("创" + tok[1:].zfill(3))
+            elif tok[0] in "壹贰叁肆伍陆捌" and len(tok) == 3:
+                cands.append(tok[:2] + "0" + tok[2])
+            for c in cands:
+                if c in valid_codes and c not in found:
+                    found.append(c)
+                    break
+        else:
+            hk = PROMO_HALL_MAP.get(m.group(2))
+            if hk:
+                let = m.group(3).upper()
+                num = m.group(4)
+                for n in (num, num.zfill(2)):
+                    c = f"{hk}{let}{n}"
+                    if c in valid_codes and c not in found:
+                        found.append(c)
+                        break
+    return found
+
+
+def strip_html(raw: str | None) -> str:
+    s = html.unescape(HTML_TAG_RE.sub(" ", str(raw or "")))
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def fetch_cp33_tag_promos(cli: httpx.Client, valid_codes: set[str]) -> dict[str, Any]:
+    """
+    Crawl ALLCPP works.allcpp.cn CP33/COMICUP33 tagged & searched图文 posts,
+    match posts mentioning verified CP33 booth codes, and group by booth code.
+    """
+    raw_works: dict[int, dict[str, Any]] = {}
+
+    def ingest_items(items: list[dict[str, Any]], strict_cp33: bool) -> None:
+        for row in items:
+            w = row.get("works") if isinstance(row, dict) and "works" in row else row
+            if not isinstance(w, dict):
+                continue
+            wid = int(w.get("id") or 0)
+            if not wid or wid in raw_works:
+                continue
+            # Filter out very old posts (pre-2026) when createTime is an ISO string like '2026-12-26T10:26:18.000+0000'
+            ctime_raw = str(w.get("createTime") or "").strip()
+            if ctime_raw and len(ctime_raw) >= 4 and ctime_raw[:4].isdigit() and int(ctime_raw[:4]) < 2026:
+                continue
+            tags = [str(t.get("tag") if isinstance(t, dict) else t).strip() for t in (w.get("tags") or [])]
+            tags = [t for t in tags if t]
+            title = str(w.get("name") or "").strip()
+            foreword = strip_html(w.get("foreword"))
+            content = strip_html(w.get("content"))
+            theme = str(w.get("theme") or "").strip()
+            blob = " ".join([title, foreword, content, theme, " ".join(tags)])
+            if strict_cp33:
+                low = blob.lower()
+                if not any(k in low for k in ("cp33", "comicup33", "comicup 33")):
+                    continue
+            codes = extract_promo_booth_codes(blob, valid_codes)
+            if not codes:
+                continue
+
+            pics_raw = w.get("pics") or []
+            pics: list[str] = []
+            for p in pics_raw:
+                u = ""
+                if isinstance(p, dict):
+                    if isinstance(p.get("pic"), dict) and p["pic"].get("picUrl"):
+                        u = str(p["pic"]["picUrl"])
+                    elif p.get("picUrl"):
+                        u = str(p["picUrl"])
+                if u:
+                    cu = compact_image_path(u)
+                    if cu and cu not in pics:
+                        pics.append(cu)
+
+            summary_parts = [p for p in (foreword, content) if p]
+            snippet = " ".join(summary_parts)[:360]
+            user = w.get("user") if isinstance(w.get("user"), dict) else {}
+            raw_works[wid] = {
+                "id": wid,
+                "title": title or (snippet[:36] + ("…" if len(snippet) > 36 else "")) or "CP33 摊宣图文",
+                "author": str(user.get("nickname") or "").strip(),
+                "booths": codes,
+                "snippet": snippet,
+                "pics": pics[:12],
+                "tags": tags[:10],
+                "inter": str(w.get("inter") or "").strip(),
+                "hotCount": int(w.get("hotCount") or 0),
+                "likeCount": int(w.get("likeCount") or 0),
+                "createTime": ctime_raw[:19],
+                "url": f"https://cp.allcpp.cn/comic/{wid}" if w.get("type") == 0 else f"https://cp.allcpp.cn/works/{wid}",
+            }
+
+    # 1. Exact tags: CP33, COMICUP33 (both pic wt=0 and text/mixed wt=1)
+    for tag in ("CP33", "COMICUP33"):
+        for wt in (0, 1):
+            for page in range(1, 8):
+                try:
+                    r = get_with_retry(
+                        cli,
+                        "https://works.allcpp.cn/search/tag/getSerialAndWorksPageList",
+                        {"index": page, "order": 0, "search": "", "size": 50, "tag": tag, "worksType": wt},
+                    )
+                    if r.status_code != 200:
+                        break
+                    j = r.json()
+                    rows = j.get("data") or j.get("list") or []
+                    if not rows:
+                        break
+                    ingest_items(rows, strict_cp33=False)
+                    if page * 50 >= int(j.get("total") or 0) or len(rows) < 50:
+                        break
+                except Exception:
+                    break
+
+    # 2. Full-text search for CP33 promo posts ("CP33", "COMICUP33")
+    for kw, max_pages in (("CP33", 25), ("COMICUP33", 8)):
+        for wt in (0, 1):
+            for page in range(1, max_pages + 1):
+                try:
+                    r = get_with_retry(
+                        cli,
+                        "https://works.allcpp.cn/search/works/getListByPage",
+                        {"index": page, "order": 0, "search": kw, "size": 50, "worksType": wt},
+                    )
+                    if r.status_code != 200:
+                        break
+                    j = r.json()
+                    rows = j.get("list") or j.get("data") or []
+                    if not rows:
+                        break
+                    ingest_items(rows, strict_cp33=True)
+                    if page * 50 >= int(j.get("total") or 0) or len(rows) < 50:
+                        break
+                except Exception:
+                    break
+
+    by_booth: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for item in sorted(raw_works.values(), key=lambda x: (-x["hotCount"], -x["likeCount"], x["createTime"]), reverse=False):
+        for code in item["booths"]:
+            by_booth[code].append(item)
+
+    return {
+        "eventMainId": EVENT_MAIN_ID,
+        "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "imageBase": IMAGE_CDN,
+        "source": "ALLCPP works.allcpp.cn CP33/COMICUP33 tag & search图文摊宣",
+        "totalPromos": len(raw_works),
+        "totalBooths": len(by_booth),
+        "byBooth": dict(by_booth),
+    }
+
+
+def fetch_official_theme_aliases(cli: httpx.Client, sections: list[dict[str, Any]]) -> dict[str, Any]:
+    """Fetch 1,329 official CP33 themes/streets and map sub-street aliases onto existing section indices."""
+    r = get_with_retry(
+        cli,
+        "https://www.allcpp.cn/api/theme/getsectiontypealllist.do",
+        {"eventId": 8244},
+    )
+    r.raise_for_status()
+    j = r.json()
+    rows = j.get("result") if isinstance(j, dict) else j
+    if not isinstance(rows, list):
+        rows = []
+
+    by_ip: dict[str, int] = {}
+    by_raw: dict[str, int] = {}
+    existing_terms: set[str] = set()
+    for idx, s in enumerate(sections):
+        raw_l = str(s.get("raw") or "").strip().lower()
+        ip_l = str(s.get("ip") or "").strip().lower()
+        if raw_l:
+            by_raw.setdefault(raw_l, idx)
+            existing_terms.add(raw_l)
+        if ip_l:
+            by_ip.setdefault(ip_l, idx)
+            existing_terms.add(ip_l)
+            core = re.sub(r"（[^）]*）|\([^)]*\)", "", ip_l).strip()
+            if core:
+                by_ip.setdefault(core, idx)
+        for a in (s.get("aliases") or []):
+            al = str(a).strip().lower()
+            if al:
+                existing_terms.add(al)
+
+    extra_by_section: dict[str, list[str]] = defaultdict(list)
+    mapped_count = 0
+    for row in rows:
+        name = str(row.get("name") or "").strip()
+        if not name:
+            continue
+        nl = name.lower()
+        if nl in existing_terms:
+            continue
+        # Map "IP-subStreet" to matching IP/raw section
+        parts = [p.strip() for p in re.split(r"[-—/／]", name) if p.strip()]
+        target_idx = None
+        if parts:
+            p0 = parts[0].lower()
+            if p0 in by_ip:
+                target_idx = by_ip[p0]
+            elif p0 in by_raw:
+                target_idx = by_raw[p0]
+        if target_idx is not None:
+            k = str(target_idx)
+            if name not in extra_by_section[k]:
+                extra_by_section[k].append(name)
+                mapped_count += 1
+            if len(parts) >= 2 and len(parts[1]) >= 2 and parts[1].lower() not in existing_terms:
+                if parts[1] not in extra_by_section[k]:
+                    extra_by_section[k].append(parts[1])
+
+    return {
+        "eventId": 8244,
+        "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "totalOfficialThemes": len(rows),
+        "mappedAliasCount": mapped_count,
+        "bySectionIndex": dict(extra_by_section),
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Sync ALLCPP logged-in commercial booth & CP33 sample datasets")
     ap.add_argument("--cookie-file", default=str(DEFAULT_COOKIE_FILE))
@@ -392,6 +643,8 @@ def main() -> int:
     with httpx.Client(http2=True, headers=headers, cookies=cookies, timeout=15.0) as cli:
         bookings_data = fetch_bookings(cli, com_booths)
         samples_data = fetch_cp33_samples(cli, valid_codes)
+        promos_data = fetch_cp33_tag_promos(cli, valid_codes)
+        theme_aliases_data = fetch_official_theme_aliases(cli, sections)
 
     # Build commercial booth metadata table (all 226 commercial booths)
     tier_map: dict[str, str] = {}
@@ -414,14 +667,22 @@ def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     com_path = OUT_DIR / "commercial-extra.json"
     smp_path = OUT_DIR / "cp33-samples.json"
+    prm_path = OUT_DIR / "booth-promos.json"
+    thm_path = OUT_DIR / "theme-aliases.json"
     com_path.write_text(json.dumps(commercial_payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     smp_path.write_text(json.dumps(samples_data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    prm_path.write_text(json.dumps(promos_data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    thm_path.write_text(json.dumps(theme_aliases_data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
     print(f"Synced commercial-extra.json: {com_path.stat().st_size/1024:.1f} KB | "
           f"bookingBooths={commercial_payload['bookingBoothCount']} sessions={commercial_payload['totalSessions']} "
           f"tiers={len(tier_map)}")
     print(f"Synced cp33-samples.json:     {smp_path.stat().st_size/1024:.1f} KB | "
-          f"sampleBooths={samples_data['totalBooths']} sampleWorks={samples_data['totalWorks']}")
+          f"sampleBooths={samples_data['totalBooths']} sampleWorks={samples_data['totalWorks']} pages={samples_data['totalPages']}")
+    print(f"Synced booth-promos.json:     {prm_path.stat().st_size/1024:.1f} KB | "
+          f"promoBooths={promos_data['totalBooths']} promos={promos_data['totalPromos']}")
+    print(f"Synced theme-aliases.json:    {thm_path.stat().st_size/1024:.1f} KB | "
+          f"officialThemes={theme_aliases_data['totalOfficialThemes']} mapped={theme_aliases_data['mappedAliasCount']} sections={len(theme_aliases_data['bySectionIndex'])}")
     return 0
 
 

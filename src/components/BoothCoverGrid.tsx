@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  BoothPromosData,
   CommercialExtraData,
   CompactBooth,
   Cp33SamplesData,
@@ -39,6 +40,7 @@ interface BoothCoverTileProps {
   section?: SectionInfo;
   commercialExtra?: CommercialExtraData | null;
   cp33Samples?: Cp33SamplesData | null;
+  boothPromos?: BoothPromosData | null;
   inRoute: boolean;
   compact?: boolean;
   recentOnly?: boolean;
@@ -55,6 +57,7 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
     section,
     commercialExtra,
     cp33Samples,
+    boothPromos,
     inRoute,
     compact = false,
     recentOnly = true,
@@ -124,7 +127,31 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
 
     const allWorks = useMemo(() => {
       const base = mergeSampleWorksIntoList(result?.works || [], cp33Samples?.byBooth?.[booth.c]);
-      if (base.length > 0 || booth.com !== 1) return base;
+      if (base.length > 0) return base;
+      const promos = boothPromos?.byBooth?.[booth.c];
+      if (promos && promos.length > 0) {
+        const promoItems: LiveWork[] = [];
+        for (const p of promos) {
+          for (const pic of p.pics) {
+            promoItems.push({
+              id: -(p.id * 10 + promoItems.length + 1),
+              name: p.title,
+              type: 'CP33摊宣图文',
+              theme: p.inter || '摊宣',
+              tags: p.tags,
+              intro: p.snippet,
+              cover: pic,
+              saleStatus: 3,
+              authors: p.author ? [p.author] : [],
+              cppUrl: p.url,
+              confirmedCp33: true,
+              source: 'sample' as const,
+            });
+          }
+        }
+        if (promoItems.length > 0) return promoItems;
+      }
+      if (booth.com !== 1) return base;
       const bg = commercialExtra?.bookingsByBooth?.[booth.c.toUpperCase()];
       if (!bg || bg.covers.length === 0) return base;
       return bg.covers.map((cover, idx) => ({
@@ -141,7 +168,7 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
         confirmedCp33: true,
         source: 'event' as const,
       }));
-    }, [result?.works, cp33Samples, booth.c, booth.com, booth.sn, commercialExtra]);
+    }, [result?.works, cp33Samples, boothPromos, booth.c, booth.com, booth.sn, commercialExtra]);
     // Filter to CP33 / recent works by default so ancient out-of-print books never crowd out current releases.
     // If a booth has 0 recent works on CPP, fall back to its historical works and display a clear "往届" warning.
     const { activeWorks, isHistoricalFallback, recentCount } = useMemo(() => {
@@ -486,6 +513,7 @@ interface BoothCoverGridProps {
   sections: SectionInfo[];
   commercialExtra?: CommercialExtraData | null;
   cp33Samples?: Cp33SamplesData | null;
+  boothPromos?: BoothPromosData | null;
   routeBoothSet: Set<string>;
   layout?: 'sidebar' | 'gallery';
   recentOnly?: boolean;
@@ -502,6 +530,7 @@ export const BoothCoverGrid: React.FC<BoothCoverGridProps> = ({
   sections,
   commercialExtra,
   cp33Samples,
+  boothPromos,
   routeBoothSet,
   layout = 'sidebar',
   recentOnly: recentOnlyProp,
@@ -557,6 +586,7 @@ export const BoothCoverGrid: React.FC<BoothCoverGridProps> = ({
             section={sections[booth.si]}
             commercialExtra={commercialExtra}
             cp33Samples={cp33Samples}
+            boothPromos={boothPromos}
             inRoute={routeBoothSet.has(booth.c)}
             compact={layout === 'sidebar'}
             recentOnly={effectiveRecentOnly}
@@ -579,6 +609,7 @@ interface BoothCoverGalleryModalProps {
   sections: SectionInfo[];
   commercialExtra?: CommercialExtraData | null;
   cp33Samples?: Cp33SamplesData | null;
+  boothPromos?: BoothPromosData | null;
   routeBoothSet: Set<string>;
   onOpenBooth: (booth: CompactBooth) => void;
   onOpenWorkPreview?: (booth: CompactBooth, works: LiveWork[], index: number) => void;
@@ -593,6 +624,7 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
   sections,
   commercialExtra,
   cp33Samples,
+  boothPromos,
   routeBoothSet,
   onOpenBooth,
   onOpenWorkPreview,
@@ -739,6 +771,7 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
                 sections={sections}
                 commercialExtra={commercialExtra}
                 cp33Samples={cp33Samples}
+                boothPromos={boothPromos}
                 routeBoothSet={routeBoothSet}
                 layout="gallery"
                 recentOnly={recentOnly}

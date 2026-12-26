@@ -8,6 +8,7 @@ import {
   Compass,
   Download,
   Filter,
+  Flame,
   Gift,
   Image as ImageIcon,
   Layers,
@@ -17,6 +18,7 @@ import {
   Map as MapIcon,
   MapPin,
   Maximize2,
+  Megaphone,
   Monitor,
   Moon,
   Navigation,
@@ -36,17 +38,22 @@ import {
 import type {
   ActivityItem,
   ArrivalOrigin,
+  BoothPromosData,
   CommercialExtraData,
   CompactBooth,
   Cp33SamplesData,
   EntryTicketMode,
   HallKey,
+  LiveSearchWork,
+  LiveVenueNotice,
   ObstacleRect,
   RouteStartPoint,
   RouteStop,
   SectionInfo,
   ServicePoint,
+  ThemeAliasesData,
 } from './types';
+import { optimizeCoverThumb } from './lib/imageUrl';
 import { buildSearchIndex, compareBoothCode, QUICK_IP_CHIPS, runSearch } from './lib/jargon';
 import {
   buildIpCatalog,
@@ -94,6 +101,20 @@ export default function App() {
   const [activities, setActivities] = useState<ActivityItem[]>([]);
   const [commercialExtra, setCommercialExtra] = useState<CommercialExtraData | null>(null);
   const [cp33Samples, setCp33Samples] = useState<Cp33SamplesData | null>(null);
+  const [boothPromos, setBoothPromos] = useState<BoothPromosData | null>(null);
+  const [themeAliases, setThemeAliases] = useState<ThemeAliasesData | null>(null);
+  const [venueLive, setVenueLive] = useState<LiveVenueNotice | null>(null);
+  const [venueNoticeDismissed, setVenueNoticeDismissed] = useState(false);
+
+  // Live full-exhibition CP33 works / freebies search (/api/search-works)
+  const [liveSearchWorks, setLiveSearchWorks] = useState<LiveSearchWork[]>([]);
+  const [liveSearchTotal, setLiveSearchTotal] = useState(0);
+  const [liveSearchPage, setLiveSearchPage] = useState(1);
+  const [liveSearchHasMore, setLiveSearchHasMore] = useState(false);
+  const [liveSearchLoading, setLiveSearchLoading] = useState(false);
+  const [liveSearchLoadingMore, setLiveSearchLoadingMore] = useState(false);
+  const [liveSearchOrderBy, setLiveSearchOrderBy] = useState<0 | 1>(0);
+  const liveSearchSeqRef = useRef(0);
 
   // Default to full All-IP explorer so users can immediately filter across ALL IPs
   const [tab, setTab] = useState<SidebarTab>('ips');
@@ -353,8 +374,14 @@ export default function App() {
       fetch('/data/cp33-samples.json')
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
+      fetch('/data/booth-promos.json')
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch('/data/theme-aliases.json')
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
     ])
-      .then(([secData, boothData, extraData, comExtraData, samplesData]) => {
+      .then(([secData, boothData, extraData, comExtraData, samplesData, promosData, aliasesData]) => {
         if (cancelled) return;
         setSections(secData);
         setBooths(boothData);
@@ -363,6 +390,8 @@ export default function App() {
         setActivities(extraData.activities || []);
         setCommercialExtra(comExtraData || null);
         setCp33Samples(samplesData || null);
+        setBoothPromos(promosData || null);
+        setThemeAliases(aliasesData || null);
         setLoading(false);
       })
       .catch((err) => {
@@ -376,9 +405,113 @@ export default function App() {
   }, []);
 
   const searchIndex = useMemo(
-    () => buildSearchIndex(sections, booths, cp33Samples),
-    [sections, booths, cp33Samples]
+    () => buildSearchIndex(sections, booths, cp33Samples, boothPromos, themeAliases),
+    [sections, booths, cp33Samples, boothPromos, themeAliases]
   );
+
+  // Fetch live public CP33 venue notice & hall gate status (60s edge-cached, non-fatal offline)
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/venue-live')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: LiveVenueNotice | null) => {
+        if (!cancelled && data?.ok) {
+          setVenueLive(data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Debounced live full-exhibition CP33 works/freebies search (/api/search-works)
+  useEffect(() => {
+    const q = query.trim();
+    if (tab !== 'search' || !q || q.length > 60) {
+      liveSearchSeqRef.current += 1;
+      setLiveSearchWorks([]);
+      setLiveSearchTotal(0);
+      setLiveSearchPage(1);
+      setLiveSearchHasMore(false);
+      setLiveSearchLoading(false);
+      setLiveSearchLoadingMore(false);
+      return;
+    }
+
+    const seq = ++liveSearchSeqRef.current;
+    const ctrl = new AbortController();
+    setLiveSearchLoading(true);
+    setLiveSearchLoadingMore(false);
+    const timer = window.setTimeout(() => {
+      fetch(
+        `/api/search-works?q=${encodeURIComponent(q)}&page=1&pageSize=20&orderBy=${liveSearchOrderBy}`,
+        { signal: ctrl.signal }
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (seq !== liveSearchSeqRef.current) return;
+          if (data?.ok && Array.isArray(data.works)) {
+            setLiveSearchWorks(data.works);
+            setLiveSearchTotal(Number(data.total || data.works.length));
+            setLiveSearchPage(1);
+            setLiveSearchHasMore(Boolean(data.hasMore));
+          } else {
+            setLiveSearchWorks([]);
+            setLiveSearchTotal(0);
+            setLiveSearchHasMore(false);
+          }
+        })
+        .catch(() => {
+          if (seq !== liveSearchSeqRef.current) return;
+          setLiveSearchWorks([]);
+          setLiveSearchTotal(0);
+          setLiveSearchHasMore(false);
+        })
+        .finally(() => {
+          if (seq === liveSearchSeqRef.current) setLiveSearchLoading(false);
+        });
+    }, 340);
+
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [tab, query, liveSearchOrderBy]);
+
+  const loadMoreLiveSearchWorks = useCallback(async () => {
+    const q = query.trim();
+    if (!q || liveSearchLoadingMore || !liveSearchHasMore) return;
+    const nextPage = liveSearchPage + 1;
+    const seq = liveSearchSeqRef.current;
+    setLiveSearchLoadingMore(true);
+    try {
+      const resp = await fetch(
+        `/api/search-works?q=${encodeURIComponent(q)}&page=${nextPage}&pageSize=20&orderBy=${liveSearchOrderBy}`
+      );
+      const data = resp.ok ? await resp.json() : null;
+      if (seq !== liveSearchSeqRef.current) return;
+      if (data?.ok && Array.isArray(data.works)) {
+        setLiveSearchWorks((prev) => {
+          const seen = new Set(prev.map((x) => x.id));
+          const merged = [...prev];
+          for (const item of data.works as LiveSearchWork[]) {
+            if (!seen.has(item.id)) {
+              seen.add(item.id);
+              merged.push(item);
+            }
+          }
+          return merged;
+        });
+        setLiveSearchPage(nextPage);
+        setLiveSearchHasMore(Boolean(data.hasMore));
+      }
+    } catch {
+      // Ignore transient load-more failures
+    } finally {
+      if (seq === liveSearchSeqRef.current) setLiveSearchLoadingMore(false);
+    }
+  }, [query, liveSearchLoadingMore, liveSearchHasMore, liveSearchPage, liveSearchOrderBy]);
   const ipCatalog = useMemo(() => buildIpCatalog(sections, booths), [sections, booths]);
   const validIpIdSet = useMemo(() => new Set(ipCatalog.map((g) => g.id)), [ipCatalog]);
 
@@ -1665,6 +1798,7 @@ export default function App() {
                                       sections={sections}
                                       commercialExtra={commercialExtra}
                                       cp33Samples={cp33Samples}
+                                      boothPromos={boothPromos}
                                       routeBoothSet={routeBoothSet}
                                       layout="sidebar"
                                       showInlineRotateBar
@@ -1904,6 +2038,7 @@ export default function App() {
                             sections={sections}
                             commercialExtra={commercialExtra}
                             cp33Samples={cp33Samples}
+                            boothPromos={boothPromos}
                             routeBoothSet={routeBoothSet}
                             layout="sidebar"
                             showInlineRotateBar
@@ -1973,9 +2108,199 @@ export default function App() {
                       </div>
                     )}
 
+                    {/* 4. Live Full-Exhibition CP33 Works & Freebies Search (/api/search-works) */}
+                    {(liveSearchLoading || liveSearchWorks.length > 0) && (
+                      <div className="space-y-2 pt-1 border-t border-slate-200 dark:border-slate-800">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-violet-700 dark:text-violet-300">
+                            <Sparkles className="h-3.5 w-3.5" />
+                            <span>
+                              全展 CP33 实时搜刊 / 无料
+                              {liveSearchTotal > 0 ? `（共 ${liveSearchTotal.toLocaleString()} 件）` : ''}
+                            </span>
+                            {liveSearchLoading && <Loader2 className="h-3 w-3 animate-spin" />}
+                          </div>
+                          <div className="inline-flex rounded-lg border border-slate-200 bg-white overflow-hidden text-[10px] font-bold dark:border-slate-700 dark:bg-slate-800">
+                            <button
+                              type="button"
+                              onClick={() => setLiveSearchOrderBy(0)}
+                              className={`px-2 py-1 ${
+                                liveSearchOrderBy === 0
+                                  ? 'bg-violet-600 text-white'
+                                  : 'text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              默认
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setLiveSearchOrderBy(1)}
+                              className={`px-2 py-1 ${
+                                liveSearchOrderBy === 1
+                                  ? 'bg-violet-600 text-white'
+                                  : 'text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              按热度
+                            </button>
+                          </div>
+                        </div>
+
+                        {liveSearchWorks.length > 0 && (
+                          <div className="space-y-1.5">
+                            {liveSearchWorks
+                              .filter((w) => {
+                                if (hallFilter === 'ALL') return true;
+                                const b = w.boothCode
+                                  ? searchIndex.boothByCode.get(w.boothCode.toUpperCase())
+                                  : undefined;
+                                return b ? b.h === hallFilter : true;
+                              })
+                              .map((w, idx, filteredList) => {
+                                const matchedBooth =
+                                  (w.boothCode
+                                    ? searchIndex.boothByCode.get(w.boothCode.toUpperCase())
+                                    : undefined) ||
+                                  (w.circleId ? searchIndex.boothByCircle.get(w.circleId) : undefined);
+                                const isSaved = Boolean(
+                                  matchedBooth &&
+                                    routeStopByCode.get(matchedBooth.c)?.wantedWorks?.includes(w.name)
+                                );
+                                return (
+                                  <div
+                                    key={w.id}
+                                    className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 hover:border-violet-400 transition shadow-xs dark:border-slate-700/80 dark:bg-slate-800/65"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSearchPreviewQueue({
+                                          works: filteredList.map((item) => ({
+                                            id: item.id,
+                                            name: item.name,
+                                            type: item.type,
+                                            theme: item.theme,
+                                            tags: item.tags,
+                                            intro: '',
+                                            cover: item.cover,
+                                            saleStatus: item.sellStatus,
+                                            authors: item.authors,
+                                            cppUrl: item.cppUrl,
+                                            confirmedCp33: true,
+                                            source: 'event' as const,
+                                          })),
+                                          index: idx,
+                                          boothLabels: filteredList.map((item) => {
+                                            const b =
+                                              (item.boothCode
+                                                ? searchIndex.boothByCode.get(item.boothCode.toUpperCase())
+                                                : undefined) ||
+                                              (item.circleId
+                                                ? searchIndex.boothByCircle.get(item.circleId)
+                                                : undefined);
+                                            return b
+                                              ? `${b.c} · ${b.sn || HALL_BY_KEY[b.h].shortLabel}`
+                                              : item.boothCode || item.circleName || undefined;
+                                          }),
+                                          booths: filteredList.map((item) =>
+                                            (item.boothCode
+                                              ? searchIndex.boothByCode.get(item.boothCode.toUpperCase())
+                                              : undefined) ||
+                                            (item.circleId
+                                              ? searchIndex.boothByCircle.get(item.circleId)
+                                              : undefined)
+                                          ),
+                                        });
+                                      }}
+                                      className="flex items-center gap-2 min-w-0 flex-1 text-left"
+                                    >
+                                      {w.cover ? (
+                                        <img
+                                          src={optimizeCoverThumb(w.cover)}
+                                          alt={w.name}
+                                          loading="lazy"
+                                          className="h-12 w-10 shrink-0 rounded-lg object-cover bg-slate-100 dark:bg-slate-800"
+                                        />
+                                      ) : (
+                                        <div className="flex h-12 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400 dark:bg-slate-800">
+                                          <BookOpen className="h-4 w-4" />
+                                        </div>
+                                      )}
+                                      <div className="min-w-0 flex-1 space-y-0.5">
+                                        <div className="flex items-start justify-between gap-1.5">
+                                          <span className="text-xs font-bold text-slate-900 dark:text-white line-clamp-1">
+                                            {w.name}
+                                          </span>
+                                          {w.sellStatusLabel && (
+                                            <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                                              {w.sellStatusLabel}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                                          {(matchedBooth?.c || w.boothCode) && (
+                                            <span className="font-mono font-black text-rose-700 dark:text-rose-300">
+                                              {matchedBooth?.c || w.boothCode}
+                                            </span>
+                                          )}
+                                          {w.hotCount > 0 && (
+                                            <span className="inline-flex items-center gap-0.5 font-bold text-amber-600 dark:text-amber-300">
+                                              <Flame className="h-2.5 w-2.5" />
+                                              {w.hotCount}
+                                            </span>
+                                          )}
+                                          {w.type && <span>{w.type}</span>}
+                                          {w.circleName && <span className="truncate">社团：{w.circleName}</span>}
+                                        </div>
+                                      </div>
+                                    </button>
+                                    {matchedBooth && (
+                                      <div className="flex shrink-0 flex-col gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => locateBooth(matchedBooth)}
+                                          className="rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-bold text-sky-700 hover:bg-sky-600 hover:text-white dark:bg-slate-700 dark:text-sky-300"
+                                        >
+                                          定位
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => bookmarkWorkToRoute(matchedBooth, w.name)}
+                                          className={`rounded-lg px-2 py-1 text-[10px] font-bold ${
+                                            isSaved
+                                              ? 'bg-emerald-600 text-white'
+                                              : 'bg-amber-100 text-amber-900 hover:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-200'
+                                          }`}
+                                        >
+                                          {isSaved ? '已记' : '+收藏'}
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            {liveSearchHasMore && (
+                              <button
+                                type="button"
+                                disabled={liveSearchLoadingMore}
+                                onClick={loadMoreLiveSearchWorks}
+                                className="w-full rounded-xl border border-violet-300 bg-violet-50 py-1.5 text-[11px] font-bold text-violet-800 hover:bg-violet-100 disabled:opacity-50 dark:border-violet-500/40 dark:bg-violet-500/15 dark:text-violet-200"
+                              >
+                                {liveSearchLoadingMore
+                                  ? '正在加载更多 CP33 展品…'
+                                  : `加载更多（已显示 ${liveSearchWorks.length} / ${liveSearchTotal.toLocaleString()}）`}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {searchResults.sections.length === 0 &&
                       searchResults.booths.length === 0 &&
-                      searchResults.works.length === 0 && (
+                      searchResults.works.length === 0 &&
+                      !liveSearchLoading &&
+                      liveSearchWorks.length === 0 && (
                         <div className="rounded-xl border border-slate-200 bg-white p-5 text-center text-xs text-slate-500 space-y-1 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-400">
                           <div className="font-semibold text-slate-800 dark:text-slate-200">没有找到「{query}」</div>
                           <div>试试切到「全量 IP」按分类浏览，或切回「全馆」筛选。</div>
@@ -2063,6 +2388,34 @@ export default function App() {
             mobilePane === 'map' ? 'flex' : 'hidden'
           } md:flex relative flex-1 min-w-0 min-h-0 flex-col bg-[#eef3f9] dark:bg-slate-900`}
         >
+          {/* Live Official CPP Venue Broadcast & Hall Gate Status */}
+          {venueLive && !venueNoticeDismissed && (venueLive.notice || Object.values(venueLive.gates || {}).some((v) => v === false)) && (
+            <div className="flex items-center justify-between gap-2 border-b border-amber-200 bg-amber-50/95 px-3 py-1 text-[11px] text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/60 dark:text-amber-100 shrink-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Megaphone className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span className="font-bold shrink-0">CPP场馆广播：</span>
+                <span className="truncate">{venueLive.notice}</span>
+                {Object.entries(venueLive.gates || {})
+                  .filter(([, open]) => open === false)
+                  .map(([hall]) => (
+                    <span
+                      key={hall}
+                      className="shrink-0 rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white"
+                    >
+                      {hall}馆暂闭
+                    </span>
+                  ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setVenueNoticeDismissed(true)}
+                className="shrink-0 rounded p-0.5 text-amber-700 hover:bg-amber-200/70 dark:text-amber-300 dark:hover:bg-amber-500/20"
+                aria-label="关闭场馆广播"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
           {activeHall === null ? (
             <CloverMap
               booths={booths}
@@ -2161,6 +2514,7 @@ export default function App() {
               activities={activities}
               commercialExtra={commercialExtra}
               boothSamples={cp33Samples?.byBooth?.[selectedBooth.c]}
+              boothPromos={boothPromos?.byBooth?.[selectedBooth.c]}
               inRoute={routeBoothSet.has(selectedBooth.c)}
               isRouteStart={
                 routeStart.kind === 'booth' && routeStart.boothCode === selectedBooth.c
@@ -2273,6 +2627,7 @@ export default function App() {
           sections={sections}
           commercialExtra={commercialExtra}
           cp33Samples={cp33Samples}
+          boothPromos={boothPromos}
           routeBoothSet={routeBoothSet}
           onOpenBooth={locateBooth}
           onOpenWorkPreview={openBoothWorkPreview}
