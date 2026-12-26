@@ -1,15 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarClock, ExternalLink, Gift, MapPin, Plus, Search } from 'lucide-react';
-import type { ActivityItem, CommercialExtraData, CompactBooth } from '../types';
+import { BookOpen, CalendarClock, ExternalLink, Gift, MapPin, Plus, Search } from 'lucide-react';
+import type { ActivityItem, CommercialExtraData, CompactBooth, Cp33SamplesData } from '../types';
 import { normalizeQuery } from '../lib/jargon';
 import { optimizeCoverThumb } from '../lib/imageUrl';
 
 interface ActivitiesPanelProps {
   activities: ActivityItem[];
   commercialExtra?: CommercialExtraData | null;
+  cp33Samples?: Cp33SamplesData | null;
   boothByCode: Map<string, CompactBooth>;
   onLocateBooth: (booth: CompactBooth) => void;
   onAddBoothToRoute: (booth: CompactBooth) => void;
+  onOpenComicPreview?: () => void;
 }
 
 type ActivityTab = 'all' | 'booking' | ActivityItem['kind'];
@@ -17,9 +19,11 @@ type ActivityTab = 'all' | 'booking' | ActivityItem['kind'];
 export const ActivitiesPanel: React.FC<ActivitiesPanelProps> = ({
   activities,
   commercialExtra,
+  cp33Samples,
   boothByCode,
   onLocateBooth,
   onAddBoothToRoute,
+  onOpenComicPreview,
 }) => {
   const [kind, setKind] = useState<ActivityTab>('all');
   const [q, setQ] = useState('');
@@ -79,6 +83,27 @@ export const ActivitiesPanel: React.FC<ActivitiesPanelProps> = ({
           </div>
         )}
       </div>
+
+      {cp33Samples && cp33Samples.totalWorks > 0 && onOpenComicPreview && (
+        <button
+          type="button"
+          onClick={onOpenComicPreview}
+          className="flex w-full items-center justify-between gap-2 rounded-xl border border-cyan-300 bg-gradient-to-r from-cyan-50 to-sky-50 px-3 py-2.5 text-left transition hover:border-cyan-500 hover:shadow-xs dark:border-cyan-500/40 dark:from-cyan-950/40 dark:to-sky-950/30"
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-xs font-black text-cyan-900 dark:text-cyan-200">
+              <BookOpen className="h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400" />
+              CP33 原创漫画剧情抢先看
+            </div>
+            <div className="text-[10px] text-cyan-800/80 dark:text-cyan-300/80 mt-0.5">
+              {cp33Samples.totalWorks} 部参展原创漫画 · {(cp33Samples.totalPages || 0).toLocaleString()} 页完整条漫/翻页试阅 · 直达摊位
+            </div>
+          </div>
+          <span className="shrink-0 rounded-lg bg-cyan-600 px-2.5 py-1 text-[11px] font-bold text-white">
+            立即阅读
+          </span>
+        </button>
+      )}
 
       <div className="grid grid-cols-5 gap-1 rounded-xl bg-slate-100 p-1 border border-slate-200 text-[10px] font-bold dark:bg-slate-800 dark:border-slate-700">
         {[

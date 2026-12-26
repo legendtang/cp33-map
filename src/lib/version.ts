@@ -1,7 +1,17 @@
-export const APP_VERSION = 'v3.11';
+export const APP_VERSION = 'v3.12';
 export const APP_VERSION_STORAGE_KEY = 'cp33_seen_version_v1';
 
 export const APP_CHANGELOG: Array<{ version: string; summary: string; bullets: string[] }> = [
+  {
+    version: 'v3.12',
+    summary: '新增「CP33 原创漫画剧情抢先看」完整条漫阅读器（4,159 页无裁切试阅）',
+    bullets: [
+      '顶部栏与活动面板新增「漫画抢先看」专题入口，同步 ALLCPP 官方 CP33 原创漫画提前看全部 226 部作品与 4,159 页完整剧情试阅（不再截断前 12 页）',
+      '支持按官方「近期热门 / 最近更新 / 摊位号 / 试阅最长」排序，按性向分类（大众 / CP向 / 百合 / 治愈等）与官方推荐筛选',
+      '内置「条漫连读」与「单页翻页」双模式漫画阅读器，阅读中一键定位摊位、收藏本子进逛展路线，或直达 CPP 原漫页（/comic/:worksId）',
+      '226 部原创漫画标题、作者与标签已直接接入主搜索与「原创/创摊」摊位高亮，搜作品或作者即可定位摊位并直开完整条漫试阅',
+    ],
+  },
   {
     version: 'v3.11',
     summary: '接入商业/企业展台官方预约情报 · 精确 CP33 参展刊物与 227 部官方试阅补全',

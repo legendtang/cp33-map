@@ -137,6 +137,9 @@ export interface CommercialExtraData {
 
 export interface Cp33SampleWork {
   id: number;
+  worksId?: number;
+  boothNo?: string;
+  booths?: string[];
   title: string;
   desc: string;
   cover: string;
@@ -144,20 +147,27 @@ export interface Cp33SampleWork {
   tags: string[];
   inter: string;
   author: string;
-  wannaBuy: number;
+  boothRank?: number;
+  hotRank?: number;
+  latestRank?: number;
+  wannaBuy?: number;
   hotPick?: boolean;
 }
 
 export interface Cp33SamplesData {
   eventMainId: number;
   updatedAt: string;
+  imageBase?: string;
+  planningUrl?: string;
   totalWorks: number;
   totalBooths: number;
+  totalPages?: number;
   byBooth: Record<string, Cp33SampleWork[]>;
 }
 
 export interface LiveWork {
   id: number;
+  worksId?: number;
   name: string;
   type: string;
   theme: string;

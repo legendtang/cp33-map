@@ -869,10 +869,10 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
                             <Flame className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
                             {formatHeatCount(hot)}
                           </span>
-                        ) : typeof w.wannaBuy === 'number' && w.wannaBuy > 0 ? (
-                          <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-md bg-rose-950/80 px-1.5 py-0.5 text-[10px] font-bold text-rose-200 backdrop-blur-xs shadow-xs">
-                            <Heart className="h-2.5 w-2.5 fill-rose-400 text-rose-400" />
-                            {w.wannaBuy}想买
+                        ) : w.samplePics && w.samplePics.length > 0 ? (
+                          <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-md bg-cyan-950/85 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200 backdrop-blur-xs shadow-xs">
+                            <BookOpen className="h-2.5 w-2.5 text-cyan-300" />
+                            {w.samplePics.length}P试阅
                           </span>
                         ) : null}
                       </button>
