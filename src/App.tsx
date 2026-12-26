@@ -1750,7 +1750,7 @@ export default function App() {
                                 setComicPreviewState({
                                   open: true,
                                   initialQuery:
-                                    /^(原创|创摊|原创漫画|抢先看|剧情试阅)$/.test(query.trim())
+                                    /^(原创|创摊|原创漫画|抢先看|剧情试阅|漫画试阅)$/.test(query.trim())
                                       ? ''
                                       : query.trim(),
                                 })
@@ -2170,6 +2170,13 @@ export default function App() {
               totalBooths={navBoothList.length}
               hasPrevBooth={navBoothIndex > 0}
               hasNextBooth={navBoothIndex >= 0 && navBoothIndex < navBoothList.length - 1}
+              suspendShortcuts={
+                comicPreviewState.open ||
+                cartOpen ||
+                guidesOpen ||
+                changelogOpen ||
+                Boolean(searchPreviewQueue)
+              }
               onPrevBooth={goPrevNavBooth}
               onNextBooth={goNextNavBooth}
               onModalOpenChange={setBoothModalOpen}

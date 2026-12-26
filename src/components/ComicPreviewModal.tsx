@@ -122,13 +122,16 @@ export const ComicPreviewModal: React.FC<ComicPreviewModalProps> = ({
 
   const filteredComics = useMemo(() => {
     const nq = normalizeQuery(query);
+    const isIntentQuery =
+      nq.includes('原创漫画') || nq.includes('抢先看') || nq.includes('剧情试阅') || nq === '漫画试阅';
     const list = allComics.filter((c) => {
       if (onlyHotPick && !c.hotPick) return false;
       if (interFilter !== 'ALL' && (c.inter || '其他') !== interFilter) return false;
-      if (!nq) return true;
+      if (!nq || isIntentQuery) return true;
       return (
         normalizeQuery(c.title).includes(nq) ||
         normalizeQuery(c.author).includes(nq) ||
+        normalizeQuery(c.inter).includes(nq) ||
         normalizeQuery(c.desc).includes(nq) ||
         normalizeQuery(c.boothNo || '').includes(nq) ||
         c.boothCodes.some((b) => normalizeQuery(b).includes(nq)) ||
@@ -172,12 +175,13 @@ export const ComicPreviewModal: React.FC<ComicPreviewModalProps> = ({
     }
   }, [activeComicId]);
 
-  // Keyboard navigation
+  // Keyboard navigation (capture phase so underlying sheets/modals cannot hijack Escape or arrows)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopImmediatePropagation();
         if (activeComic) {
           setActiveComicId(null);
         } else {
@@ -189,15 +193,17 @@ export const ComicPreviewModal: React.FC<ComicPreviewModalProps> = ({
       if (readerMode === 'page') {
         if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
           e.preventDefault();
+          e.stopImmediatePropagation();
           setPageIdx((p) => Math.min(activeComic.resolvedPreviews.length - 1, p + 1));
         } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
           e.preventDefault();
+          e.stopImmediatePropagation();
           setPageIdx((p) => Math.max(0, p - 1));
         }
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [activeComic, readerMode, onClose]);
 
   const resolvePrimaryBooth = (comic: ResolvedComic): CompactBooth | null => {

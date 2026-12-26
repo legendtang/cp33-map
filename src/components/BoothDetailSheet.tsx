@@ -65,6 +65,7 @@ interface BoothDetailSheetProps {
   totalBooths?: number;
   hasPrevBooth?: boolean;
   hasNextBooth?: boolean;
+  suspendShortcuts?: boolean;
   onPrevBooth?: () => void;
   onNextBooth?: () => void;
   onModalOpenChange?: (open: boolean) => void;
@@ -89,6 +90,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   totalBooths = 0,
   hasPrevBooth = false,
   hasNextBooth = false,
+  suspendShortcuts = false,
   onPrevBooth,
   onNextBooth,
   onModalOpenChange,
@@ -290,7 +292,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   // Enter -> instantly open first publication in fullscreen preview
   // [ / ] -> jump directly to previous / next booth
   useEffect(() => {
-    if (previewOpen) return;
+    if (previewOpen || posterZoomUrl || suspendShortcuts) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'Enter' && filteredWorks.length > 0) {
@@ -307,7 +309,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [previewOpen, filteredWorks.length, hasPrevBooth, hasNextBooth, onPrevBooth, onNextBooth]);
+  }, [previewOpen, posterZoomUrl, suspendShortcuts, filteredWorks.length, hasPrevBooth, hasNextBooth, onPrevBooth, onNextBooth]);
 
   const boothPositionLabel =
     boothIndex >= 0 && totalBooths > 1 ? `第 ${boothIndex + 1}/${totalBooths} 摊` : undefined;
