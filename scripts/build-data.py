@@ -623,20 +623,28 @@ def normalize_unlabeled_theme(raw_theme: str) -> tuple[str, str, str]:
         "无头骑士异闻录": ("无头骑士异闻录（DRRR!!）", "日漫", "官方未标专区 · CPP实测为无头骑士异闻录"),
         "吊带袜天使": ("吊带袜天使（PSG）", "日漫", "官方未标专区 · CPP实测为吊带袜天使"),
         "虹猫蓝兔七侠传": ("虹猫蓝兔七侠传", "国创/动画", "官方未标专区 · CPP实测为虹猫蓝兔七侠传"),
-        "查理九世": ("查理九世", "小说/国创", "官方未标专区 · CPP实测为查理九世"),
+        "查理九世": ("查理九世", "小说/国创", "原地图未标专区 · 按摊主刊物归入《查理九世》"),
+        "fgo": ("Fate / FGO（型月 Type-Moon）", "游戏", "原地图未标专区 · 按摊主刊物归入 Fate / FGO"),
+        "真三国无双起源": ("三国（三国演义 / 真三国无双）", "历史/游戏", "原地图未标专区 · 按摊主刊物归入真三国无双"),
+        "文豪野犬芥川龙之介": ("文豪野犬（Bungo Stray Dogs）", "日漫", "原地图未标专区 · 按摊主刊物归入文豪野犬"),
+        "古剑奇谭二": ("古剑奇谭", "游戏", "原地图未标专区 · 按摊主刊物归入古剑奇谭"),
+        "古剑奇谭二·永夜初晗凝碧天": ("古剑奇谭", "游戏", "原地图未标专区 · 按摊主刊物归入古剑奇谭"),
+        "rps拉郎": ("RPS（真人同人）", "综艺/真人", "原地图未标专区 · 按摊主刊物归入 RPS"),
     }
     if t in MERGE_MAP:
-        return MERGE_MAP[t]
+        ip, cat, note = MERGE_MAP[t]
+        return (ip, cat, note.replace("官方未标专区 · CPP实测为", "原地图未标专区 · 按摊主刊物归入"))
     if tl in MERGE_MAP:
-        return MERGE_MAP[tl]
+        ip, cat, note = MERGE_MAP[tl]
+        return (ip, cat, note.replace("官方未标专区 · CPP实测为", "原地图未标专区 · 按摊主刊物归入"))
     if t in PREFIX_DICT:
         ip, cat, _, _ = PREFIX_DICT[t]
-        return (ip, cat, f"官方未标专区 · CPP实测为《{t}》")
+        return (ip, cat, f"原地图未标专区 · 按摊主刊物归入《{t}》")
     ck = _core_key(t)
     if ck in _CORE_IP_LOOKUP:
         ip, cat = _CORE_IP_LOOKUP[ck]
-        return (ip, cat, f"官方未标专区 · CPP实测为《{t}》")
-    return (t, "同人专区", f"官方未标专区 · CPP实测主原作：{t}")
+        return (ip, cat, f"原地图未标专区 · 按摊主刊物归入《{t}》")
+    return (t, "同人专区", f"原地图未标专区 · 按摊主刊物归入：{t}")
 
 
 def main():
@@ -657,7 +665,7 @@ def main():
         if not sec and cid and cid in uv and uv[cid].get("themes"):
             top_theme = uv[cid]["themes"][0][0]
             canon_ip, cat, note = normalize_unlabeled_theme(top_theme)
-            vsec = f"CPP实测-{canon_ip}"
+            vsec = f"散摊补录-{canon_ip}"
             if len(b) <= 9:
                 while len(b) < 10:
                     b.append("")

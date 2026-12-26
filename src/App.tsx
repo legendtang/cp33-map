@@ -39,7 +39,12 @@ import type {
   ServicePoint,
 } from './types';
 import { buildSearchIndex, compareBoothCode, QUICK_IP_CHIPS, runSearch } from './lib/jargon';
-import { buildIpCatalog, type IpGroup } from './lib/ipCatalog';
+import {
+  buildIpCatalog,
+  formatSubSectionLabel,
+  isSyntheticSectionRaw,
+  type IpGroup,
+} from './lib/ipCatalog';
 import { HALL_BY_KEY, translateBoothCode } from './lib/venue';
 import { planRoute } from './lib/routing';
 import { decodePlanHash, parseBackupInput, type DecodedPlan } from './lib/planSync';
@@ -116,7 +121,8 @@ export default function App() {
     boothLabels: Array<string | undefined>;
     booths: Array<CompactBooth | undefined>;
   } | null>(null);
-  const [expandedSearchSections, setExpandedSearchSections] = useState<Set<number>>(() => new Set());
+  const [expandedSearchIps, setExpandedSearchIps] = useState<Set<string>>(() => new Set());
+  const [searchCardSubSec, setSearchCardSubSec] = useState<Record<string, number | 'ALL'>>({});
   const [searchBoothViewMode, setSearchBoothViewMode] = useState<'grid' | 'list'>('grid');
   const [coverGallery, setCoverGallery] = useState<{
     title: string;
@@ -357,6 +363,77 @@ export default function App() {
     () => runSearch(query, sections, booths, searchIndex, hallFilter),
     [query, sections, booths, searchIndex, hallFilter]
   );
+
+  // Merge matched sub-sections belonging to the same IP into a single clean IP card in Search
+  const groupedSearchIps = useMemo(() => {
+    const byIp = new Map<
+      string,
+      {
+        ip: string;
+        topScore: number;
+        matchedReason: string;
+        plain: string;
+        totalCount: number;
+        halls: HallKey[];
+        jargonNames: string[];
+        samples: SectionInfo['samples'];
+        items: Array<{ index: number; section: SectionInfo }>;
+      }
+    >();
+    const hallOrder: HallKey[] = ['壹', '贰', '叁', '肆', '伍', '陆', '捌'];
+
+    for (const hit of searchResults.sections) {
+      const ipKey = hit.section.ip || hit.section.raw || `__sec_${hit.index}`;
+      let grp = byIp.get(ipKey);
+      if (!grp) {
+        grp = {
+          ip: ipKey,
+          topScore: hit.score,
+          matchedReason: hit.matchedReason,
+          plain: hit.section.plain,
+          totalCount: 0,
+          halls: [],
+          jargonNames: [],
+          samples: [],
+          items: [],
+        };
+        byIp.set(ipKey, grp);
+      } else if (isSyntheticSectionRaw(grp.items[0]?.section.raw || '') && !isSyntheticSectionRaw(hit.section.raw)) {
+        grp.plain = hit.section.plain;
+      }
+
+      grp.totalCount += hit.section.count;
+      grp.items.push({ index: hit.index, section: hit.section });
+
+      if (!isSyntheticSectionRaw(hit.section.raw)) {
+        const prefix = hit.section.raw.split('-')[0].trim();
+        if (prefix && !ipKey.includes(prefix) && !grp.jargonNames.includes(prefix)) {
+          grp.jargonNames.push(prefix);
+        }
+      }
+      for (const h of hit.section.halls) {
+        if (!grp.halls.includes(h)) grp.halls.push(h);
+      }
+      for (const smp of hit.section.samples) {
+        if (grp.samples.length < 4 && !grp.samples.some((x) => x.id === smp.id)) {
+          grp.samples.push(smp);
+        }
+      }
+    }
+
+    const list = Array.from(byIp.values());
+    for (const grp of list) {
+      grp.halls.sort((a, b) => hallOrder.indexOf(a) - hallOrder.indexOf(b));
+      grp.items.sort((a, b) => {
+        const aSyn = isSyntheticSectionRaw(a.section.raw) ? 1 : 0;
+        const bSyn = isSyntheticSectionRaw(b.section.raw) ? 1 : 0;
+        if (aSyn !== bSyn) return aSyn - bSyn;
+        return b.section.count - a.section.count;
+      });
+    }
+    list.sort((a, b) => b.topScore - a.topScore || b.totalCount - a.totalCount);
+    return list;
+  }, [searchResults.sections]);
 
   // Unified map highlight set: respects multi-select IP/section filter OR active search query
   const highlightBoothCodes = useMemo(() => {
@@ -606,7 +683,8 @@ export default function App() {
     setQuery(value);
     setSelectedIpIds(new Set());
     setSelectedSectionIndices(new Set());
-    setExpandedSearchSections(new Set());
+    setExpandedSearchIps(new Set());
+    setSearchCardSubSec({});
   }, []);
 
   const locateBooth = useCallback((booth: CompactBooth) => {
@@ -969,11 +1047,11 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    {/* 1. Matched IP / Sections */}
-                    {searchResults.sections.length > 0 && (
+                    {/* 1. Matched IP Groups (merged by IP so e.g. 咒术回战 / 银魂 appear as 1 clean card) */}
+                    {groupedSearchIps.length > 0 && (
                       <div className="space-y-2">
                         <div className="flex items-center justify-between text-xs font-bold text-sky-700 dark:text-sky-300">
-                          <span>匹配 IP / 专区（{searchResults.sections.length}）</span>
+                          <span>匹配 IP（{groupedSearchIps.length}）</span>
                           <button
                             type="button"
                             onClick={() => {
@@ -986,59 +1064,99 @@ export default function App() {
                           </button>
                         </div>
 
-                        {searchResults.sections.slice(0, 12).map(({ index, section, matchedReason }, cardIdx) => {
-                          const isExpanded = cardIdx === 0 || expandedSearchSections.has(index);
-                          const secBooths = isExpanded
-                            ? booths
-                                .filter((b) => b.si === index && (hallFilter === 'ALL' || b.h === hallFilter))
-                                .sort(compareBoothCode)
-                            : [];
+                        {groupedSearchIps.slice(0, 12).map((grp, cardIdx) => {
+                          const isExpanded = cardIdx === 0 || expandedSearchIps.has(grp.ip);
+                          const activeSubSec = searchCardSubSec[grp.ip] ?? 'ALL';
+                          const activeSecIndices =
+                            activeSubSec === 'ALL'
+                              ? new Set(grp.items.map((x) => x.index))
+                              : new Set([activeSubSec]);
+                          const allGroupBooths = booths
+                            .filter((b) => activeSecIndices.has(b.si) && (hallFilter === 'ALL' || b.h === hallFilter))
+                            .sort(compareBoothCode);
+                          const primarySection = grp.items[0].section;
                           return (
                           <div
-                            key={section.raw || `__empty__-${index}`}
+                            key={grp.ip}
                             className="rounded-xl border border-slate-200 bg-white p-3 space-y-2 shadow-xs dark:border-slate-700/80 dark:bg-slate-800/70"
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="text-sm font-bold text-slate-900 dark:text-white">{section.ip}</span>
+                                  <span className="text-sm font-bold text-slate-900 dark:text-white">{grp.ip}</span>
                                   <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-                                    {matchedReason}
+                                    {grp.matchedReason}
                                   </span>
                                 </div>
                                 <div className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug mt-0.5">
-                                  {section.plain}
+                                  {grp.plain}
                                 </div>
-                                {section.raw && (
-                                  <div className="text-[10px] text-amber-700 dark:text-amber-300/85 mt-0.5 font-mono">
-                                    官方原黑话：{section.raw}
+                                {grp.jargonNames.length > 0 && (
+                                  <div className="text-[10px] text-amber-700 dark:text-amber-300/85 mt-0.5">
+                                    官方黑话：{grp.jargonNames.join(' / ')}
                                   </div>
                                 )}
                               </div>
                               <span className="shrink-0 rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
-                                共 {section.count} 摊
+                                共 {grp.totalCount} 摊
                               </span>
                             </div>
 
-                            {section.samples.length > 0 && (
+                            {grp.items.length > 1 && (
+                              <div className="flex flex-wrap gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSearchCardSubSec((prev) => ({ ...prev, [grp.ip]: 'ALL' }))
+                                  }
+                                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold border transition ${
+                                    activeSubSec === 'ALL'
+                                      ? 'border-sky-600 bg-sky-600 text-white dark:border-sky-400 dark:bg-sky-500 dark:text-slate-950'
+                                      : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                  }`}
+                                >
+                                  全部({grp.totalCount})
+                                </button>
+                                {grp.items.map(({ index, section }) => (
+                                  <button
+                                    key={index}
+                                    type="button"
+                                    onClick={() => {
+                                      setSearchCardSubSec((prev) => ({ ...prev, [grp.ip]: index }));
+                                      setExpandedSearchIps((prev) => new Set(prev).add(grp.ip));
+                                    }}
+                                    className={`rounded-md px-2 py-0.5 text-[10px] font-semibold border transition max-w-[160px] truncate ${
+                                      activeSubSec === index
+                                        ? 'border-sky-600 bg-sky-50 text-sky-800 dark:border-sky-400 dark:bg-sky-950/60 dark:text-sky-200'
+                                        : 'border-slate-200 bg-white text-slate-600 hover:border-sky-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                    }`}
+                                    title={section.plain}
+                                  >
+                                    {formatSubSectionLabel(section)}({section.count})
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {grp.samples.length > 0 && (
                               <div className="rounded-lg bg-slate-50 p-2 space-y-1 border border-slate-200/80 dark:bg-slate-900/60 dark:border-slate-700/80">
                                 <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
                                   <BookOpen className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                                  实测代表刊物（点按直接站内看大图与简介）：
+                                  代表刊物（点按直接站内看大图与简介）：
                                 </div>
                                 <div className="flex flex-wrap gap-1">
-                                  {section.samples.slice(0, 4).map((w, smpIdx) => (
+                                  {grp.samples.slice(0, 4).map((w, smpIdx) => (
                                     <button
                                       key={w.id}
                                       type="button"
                                       onClick={() => {
-                                        const list = section.samples.slice(0, 4);
+                                        const list = grp.samples.slice(0, 4);
                                         setSearchPreviewQueue({
                                           works: list.map((item) => ({
                                             id: item.id,
                                             name: item.name,
                                             type: item.type,
-                                            theme: item.theme || section.ip,
+                                            theme: item.theme || grp.ip,
                                             tags: item.tag ? item.tag.split('|').filter(Boolean) : [],
                                             intro: '',
                                             cover: '',
@@ -1070,26 +1188,26 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setExpandedSearchSections((prev) => {
+                                    setExpandedSearchIps((prev) => {
                                       const next = new Set(prev);
-                                      if (next.has(index)) next.delete(index);
-                                      else next.add(index);
+                                      if (next.has(grp.ip)) next.delete(grp.ip);
+                                      else next.add(grp.ip);
                                       return next;
                                     });
                                   }}
                                   className="inline-flex items-center gap-0.5 rounded-lg border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] font-bold text-sky-800 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200"
                                 >
                                   {isExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                                  {isExpanded ? '收起摊位' : `展开 ${section.count} 摊`}
+                                  {isExpanded ? '收起摊位' : `展开 ${allGroupBooths.length} 摊`}
                                 </button>
                               )}
-                              {section.halls.map((h) => (
+                              {grp.halls.map((h) => (
                                 <button
                                   key={h}
                                   type="button"
                                   onClick={() => {
                                     setHallFilter('ALL');
-                                    setSelectedSectionIndices(new Set([index]));
+                                    setSelectedSectionIndices(new Set(activeSecIndices));
                                     setSelectedIpIds(new Set());
                                     setActiveHall(h);
                                     setMobilePane('map');
@@ -1103,23 +1221,19 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const allSecBooths = booths
-                                    .filter((b) => b.si === index && (hallFilter === 'ALL' || b.h === hallFilter))
-                                    .sort(compareBoothCode);
                                   setCoverGallery({
-                                    title: section.ip,
-                                    subtitle: section.raw || undefined,
-                                    booths: allSecBooths,
+                                    title: grp.ip,
+                                    booths: allGroupBooths,
                                   });
                                 }}
                                 className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
                               >
                                 <LayoutGrid className="h-3 w-3" />
-                                首图宫格
+                                全屏拼图 ({allGroupBooths.length}摊)
                               </button>
                               <button
                                 type="button"
-                                onClick={() => addRepresentativeSectionStop(section)}
+                                onClick={() => addRepresentativeSectionStop(primarySection)}
                                 className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300"
                               >
                                 <Plus className="h-3 w-3" />
@@ -1128,11 +1242,11 @@ export default function App() {
                             </div>
 
                             {/* Inline Expanded Booth Cover Grid / Ordered List right inside this IP card (auto-open for #1 match) */}
-                            {isExpanded && secBooths.length > 0 && (
+                            {isExpanded && allGroupBooths.length > 0 && (
                               <div className="border-t border-slate-200/80 pt-2 space-y-1.5 dark:border-slate-700/80">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
-                                    该区摊位（显示前 {Math.min(18, secBooths.length)} / 共 {secBooths.length} 摊 · 按摊号顺序）：
+                                    该坑摊位（显示前 {Math.min(18, allGroupBooths.length)} / 共 {allGroupBooths.length} 摊 · 按摊号顺序）：
                                   </span>
                                   <div className="inline-flex rounded-md border border-slate-200 bg-white overflow-hidden dark:border-slate-700 dark:bg-slate-800">
                                     <button
@@ -1164,7 +1278,7 @@ export default function App() {
                                 <div className="max-h-[300px] overflow-y-auto pr-0.5 space-y-1.5">
                                   {searchBoothViewMode === 'grid' ? (
                                     <BoothCoverGrid
-                                      booths={secBooths.slice(0, 18)}
+                                      booths={allGroupBooths.slice(0, 18)}
                                       sections={sections}
                                       routeBoothSet={routeBoothSet}
                                       layout="sidebar"
@@ -1174,7 +1288,7 @@ export default function App() {
                                       onToggleRoute={toggleBoothInRoute}
                                     />
                                   ) : (
-                                    secBooths.slice(0, 18).map((b) => {
+                                    allGroupBooths.slice(0, 18).map((b) => {
                                       const added = routeBoothSet.has(b.c);
                                       return (
                                         <div
@@ -1214,19 +1328,18 @@ export default function App() {
                                       );
                                     })
                                   )}
-                                  {secBooths.length > 18 && (
+                                  {allGroupBooths.length > 18 && (
                                     <button
                                       type="button"
                                       onClick={() =>
                                         setCoverGallery({
-                                          title: section.ip,
-                                          subtitle: section.raw || undefined,
-                                          booths: secBooths,
+                                          title: grp.ip,
+                                          booths: allGroupBooths,
                                         })
                                       }
                                       className="w-full rounded-lg border border-amber-300 bg-amber-50 py-1.5 text-[11px] font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
                                     >
-                                      在全屏大宫格浏览全部 {secBooths.length} 摊首图 →
+                                      在全屏大宫格浏览全部 {allGroupBooths.length} 摊拼图 →
                                     </button>
                                   )}
                                 </div>
