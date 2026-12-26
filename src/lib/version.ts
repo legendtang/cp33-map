@@ -1,7 +1,17 @@
-export const APP_VERSION = 'v3.9';
+export const APP_VERSION = 'v3.10';
 export const APP_VERSION_STORAGE_KEY = 'cp33_seen_version_v1';
 
 export const APP_CHANGELOG: Array<{ version: string; summary: string; bullets: string[] }> = [
+  {
+    version: 'v3.10',
+    summary: '自由设置不同出发起点（普票 / VIP / COS / 场内任意馆与摊位）· 全局最优排线',
+    bullets: [
+      '总览地图左上角新增一键「起点切换栏」，且 7.1 馆（常服普票）、1-2 馆通道（VIP）、东登录厅（COSER）三大入口均可在地图上直接点选切换',
+      '路线面板支持「按票种入口入馆」与「已在场内按馆/按摊重排」双模式，并补充虹桥枢纽 / 地铁 2 号线 / 打车自驾对应的各入口指引',
+      '任意摊位详情新增「设此摊为当前出发起点」，逛到一半随时从当前位置一键重算剩余最优路线',
+      '排线算法升级为全馆精确最优馆序求解 + 锚点 2-opt 馆内优化，同步链接与 JSON 备份完整保留自定义起点',
+    ],
+  },
   {
     version: 'v3.9',
     summary: '默认只看 CP33/近期新刊 · 现场购物车预算与已切 · 地图一步打卡去下摊',

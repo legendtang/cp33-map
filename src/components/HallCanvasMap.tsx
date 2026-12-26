@@ -353,10 +353,17 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
       }
     }
 
-    // Route lines inside this hall
+    // Route lines inside this hall (anchor from custom booth start when starting inside this hall)
+    const customStartInHall =
+      plannedRoute.startPoint.kind === 'booth' && plannedRoute.startPoint.hall === hall
+        ? { x: plannedRoute.startPoint.x, y: plannedRoute.startPoint.y }
+        : null;
+
     if (hallStops.length > 0) {
+      const startPt =
+        customStartInHall && plannedRoute.hallSequence[0] === hall ? customStartInHall : gw;
       ctx.beginPath();
-      ctx.moveTo(gw.x, gw.y);
+      ctx.moveTo(startPt.x, startPt.y);
       for (const s of hallStops) {
         ctx.lineTo(s.x, s.y);
       }
@@ -386,6 +393,27 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
       }
     }
 
+    // Custom in-hall booth start beacon
+    if (customStartInHall) {
+      const r = Math.max(12, 16 / view.scale);
+      ctx.beginPath();
+      ctx.arc(customStartInHall.x, customStartInHall.y, r * 1.55, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(22, 163, 74, 0.25)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(customStartInHall.x, customStartInHall.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#15803d';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.5 / view.scale;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `900 ${r * 1.05}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('起', customStartInHall.x, customStartInHall.y + 0.5);
+    }
+
     // Selected booth ring
     if (selectedBooth && selectedBooth.h === hall) {
       const cx = selectedBooth.x + selectedBooth.w / 2;
@@ -398,7 +426,7 @@ export const HallCanvasMap: React.FC<HallCanvasMapProps> = ({
     }
 
     ctx.restore();
-  }, [size, view, hall, hallMeta, hallBooths, hallObstacles, hallServices, sections, highlightBoothCodes, selectedBooth, rowLabels, hallStops, isDark]);
+  }, [size, view, hall, hallMeta, hallBooths, hallObstacles, hallServices, sections, highlightBoothCodes, selectedBooth, rowLabels, hallStops, plannedRoute, isDark]);
 
   const zoomAt = useCallback(
     (factor: number, cx?: number, cy?: number) => {

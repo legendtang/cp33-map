@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, Minus, Plus } from 'lucide-react';
-import type { CompactBooth, EntryTicketMode, HallKey, PlannedRoute } from '../types';
+import { Compass, Maximize2, Minus, Plus, X } from 'lucide-react';
+import type { CompactBooth, EntryTicketMode, HallKey, PlannedRoute, RouteStartPoint } from '../types';
 import type { ResolvedTheme } from '../lib/theme';
 import {
   CLOVER_CENTER,
@@ -17,11 +17,13 @@ interface CloverMapProps {
   highlightBoothCodes: Set<string>;
   selectedBooth: CompactBooth | null;
   entryMode: EntryTicketMode;
+  routeStart: RouteStartPoint;
   plannedRoute: PlannedRoute;
   theme: ResolvedTheme;
   detailOpen: boolean;
   keyboardEnabled: boolean;
   onSelectHall: (hall: HallKey) => void;
+  onChangeRouteStart: (start: RouteStartPoint) => void;
 }
 
 const LIGHT_HALL_STYLES: Record<HallKey, { fill: string; stroke: string; title: string; sub: string }> = {
@@ -49,11 +51,13 @@ export const CloverMap: React.FC<CloverMapProps> = ({
   highlightBoothCodes,
   selectedBooth,
   entryMode,
+  routeStart,
   plannedRoute,
   theme,
   detailOpen,
   keyboardEnabled,
   onSelectHall,
+  onChangeRouteStart,
 }) => {
   const stageRef = useRef<HTMLDivElement>(null);
   const [cam, setCam] = useState({ scale: 1, tx: 0, ty: 0 });
@@ -199,7 +203,7 @@ export const CloverMap: React.FC<CloverMapProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [keyboardEnabled, zoomStage, focusedHall, selectedBooth?.h, detailOpen, onSelectHall]);
 
-  const entry = ENTRY_PRESETS[entryMode];
+  const activeGateMode: EntryTicketMode | null = routeStart.kind === 'gate' ? routeStart.entryMode : null;
   const isDark = theme === 'dark';
 
   const palette = isDark
@@ -433,21 +437,28 @@ export const CloverMap: React.FC<CloverMapProps> = ({
           免费红糖姜茶派发点
         </text>
 
-        {/* 7.1H Regular Ticket Entry Buffer */}
-        <polygon
-          points={HALL_7_POLYGON_GLOBAL.map((p) => `${p.x},${p.y}`).join(' ')}
-          fill={palette.hall7Fill}
-          stroke={entryMode === 'regular' ? '#0284c7' : palette.plazaStroke}
-          strokeWidth={entryMode === 'regular' ? 48 : 24}
-          strokeDasharray="100 60"
-        />
-        <g transform="translate(5920, 6860)">
-          <text x="0" y="-120" textAnchor="middle" fill={palette.hall7Text} fontSize="265" fontWeight="800">
-            7.1馆（安检缓冲区）
-          </text>
-          <text x="0" y="160" textAnchor="middle" fill={palette.hall7Sub} fontSize="175" fontWeight="700">
-            常服普票唯一入口 · 无摊位
-          </text>
+        {/* 7.1H Regular Ticket Entry Buffer (clickable to switch to regular ticket start) */}
+        <g
+          onClick={() => {
+            if (!dragRef.current.moved) onChangeRouteStart({ kind: 'gate', entryMode: 'regular' });
+          }}
+          className="cursor-pointer hover:opacity-95"
+        >
+          <polygon
+            points={HALL_7_POLYGON_GLOBAL.map((p) => `${p.x},${p.y}`).join(' ')}
+            fill={palette.hall7Fill}
+            stroke={activeGateMode === 'regular' ? '#16a34a' : palette.plazaStroke}
+            strokeWidth={activeGateMode === 'regular' ? 56 : 24}
+            strokeDasharray="100 60"
+          />
+          <g transform="translate(5920, 6860)">
+            <text x="0" y="-120" textAnchor="middle" fill={palette.hall7Text} fontSize="265" fontWeight="800">
+              7.1馆（安检缓冲区）
+            </text>
+            <text x="0" y="160" textAnchor="middle" fill={palette.hall7Sub} fontSize="175" fontWeight="700">
+              常服普票唯一入口 · 点击设为起点
+            </text>
+          </g>
         </g>
 
         {/* 7 Exhibition Halls */}
@@ -570,39 +581,111 @@ export const CloverMap: React.FC<CloverMapProps> = ({
           </g>
         )}
 
-        {/* Active Ticket Entry Gate Marker */}
-        <g transform={`translate(${entry.globalPoint.x}, ${entry.globalPoint.y})`}>
-          <circle r="290" fill="#16a34a" fillOpacity="0.22" />
-          <circle r="165" fill="#15803d" stroke="#ffffff" strokeWidth="38" />
+        {/* Active Route Start Point Marker (Ticket Gate OR In-Venue Hall/Booth) */}
+        <g transform={`translate(${plannedRoute.startGlobalPoint.x}, ${plannedRoute.startGlobalPoint.y})`}>
+          <circle r="300" fill="#16a34a" fillOpacity="0.22" />
+          <circle r="170" fill="#15803d" stroke="#ffffff" strokeWidth="38" />
           <text x="0" y="65" textAnchor="middle" fill="#ffffff" fontSize="190" fontWeight="900">
-            入
+            起
           </text>
-          <g transform="translate(0, -340)">
-            <rect x="-780" y="-155" width="1560" height="275" rx="138" fill="#15803d" stroke="#bbf7d0" strokeWidth="22" />
-            <text x="0" y="30" textAnchor="middle" fill="#ffffff" fontSize="172" fontWeight="800">
-              当前起点：{entry.gateShort}
+          <g transform="translate(0, -345)">
+            <rect x="-820" y="-155" width="1640" height="275" rx="138" fill="#15803d" stroke="#bbf7d0" strokeWidth="22" />
+            <text x="0" y="30" textAnchor="middle" fill="#ffffff" fontSize="168" fontWeight="800">
+              当前起点：{plannedRoute.startLabel}
             </text>
           </g>
         </g>
 
-        {/* Secondary Gate Labels */}
-        {entryMode !== 'vip' && (
-          <g transform="translate(6700, 1750)">
-            <rect x="-520" y="-120" width="1040" height="220" rx="110" fill={palette.secBadgeFill} stroke="#65a30d" strokeWidth="22" fillOpacity="0.95" />
-            <text x="0" y="32" textAnchor="middle" fill={palette.secBadgeTextVip} fontSize="145" fontWeight="800">
-              VIP 入口 (1-2馆间)
+        {/* Secondary Clickable Gate Labels (tap any gate directly on map to switch starting entrance!) */}
+        {activeGateMode !== 'regular' && (
+          <g
+            transform="translate(5250, 6240)"
+            onClick={() => {
+              if (!dragRef.current.moved) onChangeRouteStart({ kind: 'gate', entryMode: 'regular' });
+            }}
+            className="cursor-pointer hover:opacity-90"
+          >
+            <rect x="-560" y="-120" width="1120" height="220" rx="110" fill={palette.secBadgeFill} stroke="#0284c7" strokeWidth="24" fillOpacity="0.96" />
+            <text x="0" y="32" textAnchor="middle" fill={isDark ? '#7dd3fc' : '#0369a1'} fontSize="145" fontWeight="800">
+              常服普票 (7.1馆) · 设为起点
             </text>
           </g>
         )}
-        {entryMode !== 'coser' && (
-          <g transform="translate(7120, 4500)">
-            <rect x="-560" y="-120" width="1120" height="220" rx="110" fill={palette.secBadgeFill} stroke="#d97706" strokeWidth="22" fillOpacity="0.95" />
+        {activeGateMode !== 'vip' && (
+          <g
+            transform="translate(6700, 1750)"
+            onClick={() => {
+              if (!dragRef.current.moved) onChangeRouteStart({ kind: 'gate', entryMode: 'vip' });
+            }}
+            className="cursor-pointer hover:opacity-90"
+          >
+            <rect x="-560" y="-120" width="1120" height="220" rx="110" fill={palette.secBadgeFill} stroke="#65a30d" strokeWidth="24" fillOpacity="0.96" />
+            <text x="0" y="32" textAnchor="middle" fill={palette.secBadgeTextVip} fontSize="145" fontWeight="800">
+              VIP 入口 (1-2馆) · 设为起点
+            </text>
+          </g>
+        )}
+        {activeGateMode !== 'coser' && (
+          <g
+            transform="translate(7120, 4500)"
+            onClick={() => {
+              if (!dragRef.current.moved) onChangeRouteStart({ kind: 'gate', entryMode: 'coser' });
+            }}
+            className="cursor-pointer hover:opacity-90"
+          >
+            <rect x="-600" y="-120" width="1200" height="220" rx="110" fill={palette.secBadgeFill} stroke="#d97706" strokeWidth="24" fillOpacity="0.96" />
             <text x="0" y="32" textAnchor="middle" fill={palette.secBadgeTextCoser} fontSize="145" fontWeight="800">
-              东登录厅 (COSER普票)
+              东登录厅 (COSER) · 设为起点
             </text>
           </g>
         )}
       </svg>
+
+      {/* Top-Left Floating Quick Start-Point Switcher (1-tap switch between Regular / VIP / COSER gates right on the map) */}
+      <div
+        onMouseDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        className="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-1 max-w-[calc(100%-64px)] rounded-xl border border-slate-300/90 bg-white/95 p-1 shadow-md backdrop-blur dark:border-slate-700/90 dark:bg-slate-900/92"
+      >
+        <span className="inline-flex items-center gap-1 px-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+          <Compass className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+          <span className="hidden sm:inline">起点</span>
+        </span>
+        {(['regular', 'vip', 'coser'] as EntryTicketMode[]).map((m) => {
+          const active = activeGateMode === m;
+          const label =
+            m === 'regular' ? '普票·7.1馆' : m === 'vip' ? 'VIP·1-2馆' : 'COS·东登录厅';
+          return (
+            <button
+              key={m}
+              type="button"
+              onClick={() => onChangeRouteStart({ kind: 'gate', entryMode: m })}
+              className={`rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                active
+                  ? 'bg-emerald-600 text-white shadow-xs dark:bg-emerald-500 dark:text-slate-950'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+              title={`切换起点为：${ENTRY_PRESETS[m].gateName}`}
+            >
+              {label}
+            </button>
+          );
+        })}
+        {routeStart.kind !== 'gate' && (
+          <span className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2 py-1 text-[11px] font-bold text-white dark:bg-sky-500 dark:text-slate-950">
+            <span>{plannedRoute.startLabel}</span>
+            <button
+              type="button"
+              onClick={() => onChangeRouteStart({ kind: 'gate', entryMode })}
+              className="rounded hover:bg-black/20 p-0.5"
+              title="切回票种安检入口"
+              aria-label="切回票种安检入口"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </span>
+        )}
+      </div>
 
       {/* Zoom controls for CloverMap (unobstructed when booth sheet is open) */}
       <div

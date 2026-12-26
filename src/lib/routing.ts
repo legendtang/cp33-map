@@ -1,5 +1,5 @@
-import type { EntryTicketMode, HallKey, PlannedLeg, PlannedRoute, RouteStop } from '../types';
-import { CLOVER_CENTER, ENTRY_PRESETS, HALL_BY_KEY, hallToGlobal, PLAZA_RADIUS, translateBoothCode } from './venue';
+import type { EntryTicketMode, HallKey, PlannedLeg, PlannedRoute, RouteStartPoint, RouteStop } from '../types';
+import { CLOVER_CENTER, HALL_BY_KEY, hallToGlobal, PLAZA_RADIUS, resolveStartPoint, translateBoothCode } from './venue';
 
 // Scale calibration: each NECC hall (1.1H..8.1H) is ~180m long across local x=[846..3516] (span=2670 units).
 // Therefore 1 map unit ≈ 0.0674 meters (in both local and global space, since hallToGlobal is rigid rotation + translation).
@@ -109,12 +109,68 @@ function travelCost(
   return raw + 650;
 }
 
-/** Optimize stop visit order: group/order halls from entry gate, then optimize within each hall with NN + 2-opt */
-export function planRoute(stops: RouteStop[], entryMode: EntryTicketMode): PlannedRoute {
-  const entry = ENTRY_PRESETS[entryMode];
+/** Exact globally optimal hall order (at most 7 exhibition halls -> <= 7! = 5040 permutations with branch-and-bound) */
+function findOptimalHallOrder(
+  hallKeys: HallKey[],
+  hallCentroids: Map<HallKey, { x: number; y: number }>,
+  startPt: { x: number; y: number },
+  startHall: HallKey | 'ENTRY'
+): HallKey[] {
+  const n = hallKeys.length;
+  if (n <= 1) return hallKeys.slice();
+
+  const startCost = hallKeys.map((h) => travelCost(startPt, startHall, hallCentroids.get(h)!, h));
+  const pairCost: number[][] = Array.from({ length: n }, () => new Array(n).fill(0));
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      if (i === j) continue;
+      pairCost[i][j] = travelCost(hallCentroids.get(hallKeys[i])!, hallKeys[i], hallCentroids.get(hallKeys[j])!, hallKeys[j]);
+    }
+  }
+
+  let bestCost = Infinity;
+  let bestOrder: number[] = [];
+  const used = new Array<boolean>(n).fill(false);
+  const path: number[] = [];
+
+  const dfs = (depth: number, accCost: number, lastIdx: number) => {
+    if (accCost >= bestCost) return;
+    if (depth === n) {
+      bestCost = accCost;
+      bestOrder = path.slice();
+      return;
+    }
+    for (let i = 0; i < n; i++) {
+      if (used[i]) continue;
+      const step = depth === 0 ? startCost[i] : pairCost[lastIdx][i];
+      if (accCost + step >= bestCost) continue;
+      used[i] = true;
+      path.push(i);
+      dfs(depth + 1, accCost + step, i);
+      path.pop();
+      used[i] = false;
+    }
+  };
+
+  dfs(0, 0, -1);
+  return bestOrder.map((idx) => hallKeys[idx]);
+}
+
+/** Optimize stop visit order: globally optimal hall sequence from any chosen start point (ticket gate / hall / booth), then NN + 2-opt within each hall */
+export function planRoute(
+  stops: RouteStop[],
+  entryMode: EntryTicketMode,
+  startPoint?: RouteStartPoint
+): PlannedRoute {
+  const resolved = resolveStartPoint(startPoint, entryMode);
+  const effectiveEntryMode = resolved.startPoint.kind === 'gate' ? resolved.startPoint.entryMode : entryMode;
+
   if (stops.length === 0) {
     return {
-      entryMode,
+      entryMode: effectiveEntryMode,
+      startPoint: resolved.startPoint,
+      startLabel: resolved.shortLabel,
+      startGlobalPoint: resolved.globalPoint,
       orderedStops: [],
       legs: [],
       totalMeters: 0,
@@ -131,7 +187,6 @@ export function planRoute(stops: RouteStop[], entryMode: EntryTicketMode): Plann
     byHall.set(s.hall, arr);
   }
 
-  // Order halls by nearest-neighbor from entry gate, then 2-opt if >= 3 halls
   const hallKeys = Array.from(byHall.keys());
   const hallCentroids = new Map<HallKey, { x: number; y: number }>();
   for (const hk of hallKeys) {
@@ -141,38 +196,22 @@ export function planRoute(stops: RouteStop[], entryMode: EntryTicketMode): Plann
     hallCentroids.set(hk, { x: gx, y: gy });
   }
 
-  const orderedHalls: HallKey[] = [];
-  const remaining = new Set(hallKeys);
-  let curPt = entry.globalPoint;
-  let curHall: HallKey | 'ENTRY' = 'ENTRY';
+  const orderedHalls = findOptimalHallOrder(hallKeys, hallCentroids, resolved.globalPoint, resolved.startHall);
 
-  while (remaining.size > 0) {
-    let bestH: HallKey | null = null;
-    let bestD = Infinity;
-    for (const h of remaining) {
-      const c = hallCentroids.get(h)!;
-      const d = travelCost(curPt, curHall, c, h);
-      if (d < bestD) {
-        bestD = d;
-        bestH = h;
-      }
-    }
-    if (!bestH) break;
-    orderedHalls.push(bestH);
-    remaining.delete(bestH);
-    curPt = hallCentroids.get(bestH)!;
-    curHall = bestH;
-  }
-
-  // Within each hall, optimize booth order using nearest-neighbor from hall entry + 2-opt
+  // Within each hall, optimize booth order using nearest-neighbor from hall start anchor + 2-opt (including anchor edge)
   const orderedStops: RouteStop[] = [];
-  for (const hk of orderedHalls) {
+  for (let hallIdx = 0; hallIdx < orderedHalls.length; hallIdx++) {
+    const hk = orderedHalls[hallIdx];
     const group = byHall.get(hk)!.slice();
     if (group.length <= 1) {
       orderedStops.push(...group);
       continue;
     }
-    const startLocal = HALL_BY_KEY[hk].gatewayLocal;
+    const startLocal =
+      hallIdx === 0 && resolved.startHall === hk && resolved.startLocal
+        ? resolved.startLocal
+        : HALL_BY_KEY[hk].gatewayLocal;
+
     const unvisited = group.slice();
     const seq: RouteStop[] = [];
     let ref = startLocal;
@@ -194,16 +233,16 @@ export function planRoute(stops: RouteStop[], entryMode: EntryTicketMode): Plann
       ref = { x: next.x, y: next.y };
     }
 
-    // 2-opt refinement on seq
+    // 2-opt refinement on seq anchored at startLocal
     let improved = true;
     let iter = 0;
-    while (improved && iter < 20) {
+    while (improved && iter < 24) {
       improved = false;
       iter++;
-      for (let i = 0; i < seq.length - 2; i++) {
+      for (let i = -1; i < seq.length - 2; i++) {
+        const a = i === -1 ? startLocal : seq[i];
+        const b = seq[i + 1];
         for (let k = i + 2; k < seq.length; k++) {
-          const a = seq[i];
-          const b = seq[i + 1];
           const c = seq[k];
           const d = seq[k + 1];
           const before = dist(a, b) + (d ? dist(c, d) : 0);
@@ -221,27 +260,41 @@ export function planRoute(stops: RouteStop[], entryMode: EntryTicketMode): Plann
 
   // Build legs
   const legs: PlannedLeg[] = [];
-  let prevGlobal = entry.globalPoint;
-  let prevHall: HallKey | 'ENTRY' = 'ENTRY';
-  let prevLabel = entry.gateShort;
-  let prevLocal: { x: number; y: number } | null = null;
+  let prevGlobal = resolved.globalPoint;
+  let prevHall: HallKey | 'ENTRY' = resolved.startHall;
+  let prevLabel = resolved.shortLabel;
+  let prevLocal: { x: number; y: number } | null = resolved.startLocal;
 
-  for (const stop of orderedStops) {
+  for (let i = 0; i < orderedStops.length; i++) {
+    const stop = orderedStops[i];
     const targetGlobal = hallToGlobal(stop.hall, { x: stop.x, y: stop.y });
     const sameHall = prevHall === stop.hall;
-    const globalPoints = buildInterHallPath(prevGlobal, targetGlobal, prevHall, stop.hall);
-    const units = polylineUnits(globalPoints) * (sameHall ? 1.15 : 1.05);
-    const distanceMeters = Math.max(15, Math.round(units * METERS_PER_UNIT));
-    const minutes = Math.max(1, Math.round(distanceMeters / WALK_METERS_PER_MIN));
+    const isStartBoothItself =
+      i === 0 &&
+      resolved.startPoint.kind === 'booth' &&
+      resolved.startPoint.boothCode.toUpperCase() === stop.boothCode.toUpperCase();
 
-    const hallPoints = sameHall && prevLocal
+    const globalPoints = isStartBoothItself
+      ? [targetGlobal]
+      : buildInterHallPath(prevGlobal, targetGlobal, prevHall, stop.hall);
+    const units = isStartBoothItself ? 0 : polylineUnits(globalPoints) * (sameHall ? 1.15 : 1.05);
+    const distanceMeters = isStartBoothItself ? 0 : Math.max(15, Math.round(units * METERS_PER_UNIT));
+    const minutes = isStartBoothItself ? 0 : Math.max(1, Math.round(distanceMeters / WALK_METERS_PER_MIN));
+
+    const hallPoints = isStartBoothItself
+      ? [{ x: stop.x, y: stop.y }]
+      : sameHall && prevLocal
       ? [prevLocal, { x: stop.x, y: stop.y }]
       : [HALL_BY_KEY[stop.hall].gatewayLocal, { x: stop.x, y: stop.y }];
 
     const hallMeta = HALL_BY_KEY[stop.hall];
     let hint = '';
-    if (prevHall === 'ENTRY') {
-      hint = `从【${entry.gateShort}】安检入场，直奔 ${hallMeta.fullLabel} → ${translateBoothCode(stop.boothCode, stop.hall)}`;
+    if (isStartBoothItself) {
+      hint = `你当前已在起点摊位 ${stop.boothCode}（${stop.shopName || stop.ip}）`;
+    } else if (prevHall === 'ENTRY') {
+      hint = `从【${resolved.shortLabel}】安检入场，直奔 ${hallMeta.fullLabel} → ${translateBoothCode(stop.boothCode, stop.hall)}`;
+    } else if (i === 0 && sameHall) {
+      hint = `从起点【${resolved.shortLabel}】同馆步行约 ${distanceMeters} 米，前往 ${stop.boothCode}（${stop.shopName || stop.ip}）`;
     } else if (sameHall) {
       hint = `同在 ${hallMeta.shortLabel} 内步行约 ${distanceMeters} 米，前往 ${stop.boothCode}（${stop.shopName || stop.ip}）`;
     } else if (ADJACENT_PAIRS.has(`${prevHall}-${stop.hall}`)) {
@@ -270,10 +323,13 @@ export function planRoute(stops: RouteStop[], entryMode: EntryTicketMode): Plann
   }
 
   const totalMeters = legs.reduce((s, l) => s + l.distanceMeters, 0);
-  const totalMinutes = Math.max(1, Math.round(totalMeters / WALK_METERS_PER_MIN));
+  const totalMinutes = totalMeters === 0 ? 0 : Math.max(1, Math.round(totalMeters / WALK_METERS_PER_MIN));
 
   return {
-    entryMode,
+    entryMode: effectiveEntryMode,
+    startPoint: resolved.startPoint,
+    startLabel: resolved.shortLabel,
+    startGlobalPoint: resolved.globalPoint,
     orderedStops,
     legs,
     totalMeters,

@@ -3,6 +3,7 @@ import {
   BookmarkCheck,
   BookmarkPlus,
   BookOpen,
+  Compass,
   ExternalLink,
   Eye,
   Flame,
@@ -43,6 +44,7 @@ interface BoothDetailSheetProps {
   section: SectionInfo;
   activities: ActivityItem[];
   inRoute: boolean;
+  isRouteStart?: boolean;
   wantedWorks?: string[];
   boothIndex?: number;
   totalBooths?: number;
@@ -53,6 +55,7 @@ interface BoothDetailSheetProps {
   onModalOpenChange?: (open: boolean) => void;
   onClose: () => void;
   onToggleRoute: (booth: CompactBooth) => void;
+  onSetAsRouteStart?: (booth: CompactBooth) => void;
   onBookmarkWorkToRoute: (booth: CompactBooth, workName?: string) => void;
   onLocateOnMap: (booth: CompactBooth) => void;
   onFilterSection: (sectionIndex: number) => void;
@@ -63,6 +66,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   section,
   activities,
   inRoute,
+  isRouteStart = false,
   wantedWorks = [],
   boothIndex = -1,
   totalBooths = 0,
@@ -73,6 +77,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   onModalOpenChange,
   onClose,
   onToggleRoute,
+  onSetAsRouteStart,
   onBookmarkWorkToRoute,
   onLocateOnMap,
   onFilterSection,
@@ -370,27 +375,43 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
         )}
 
         {/* Action Buttons */}
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => onToggleRoute(booth)}
-            className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
-              inRoute
-                ? 'bg-rose-100 border border-rose-300 text-rose-700 hover:bg-rose-200 dark:bg-rose-500/20 dark:border-rose-500/50 dark:text-rose-200'
-                : 'bg-sky-600 text-white hover:bg-sky-700 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400'
-            }`}
-          >
-            {inRoute ? <Trash2 className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-            {inRoute ? '移出我的路线' : '加入逛展路线'}
-          </button>
-          <button
-            type="button"
-            onClick={() => onLocateOnMap(booth)}
-            className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-semibold text-slate-800 hover:border-sky-500 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-sky-400"
-          >
-            <Route className="h-3.5 w-3.5" />
-            单馆精图定位
-          </button>
+        <div className="space-y-1.5">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onToggleRoute(booth)}
+              className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-bold transition ${
+                inRoute
+                  ? 'bg-rose-100 border border-rose-300 text-rose-700 hover:bg-rose-200 dark:bg-rose-500/20 dark:border-rose-500/50 dark:text-rose-200'
+                  : 'bg-sky-600 text-white hover:bg-sky-700 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400'
+              }`}
+            >
+              {inRoute ? <Trash2 className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+              {inRoute ? '移出我的路线' : '加入逛展路线'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onLocateOnMap(booth)}
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-semibold text-slate-800 hover:border-sky-500 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-sky-400"
+            >
+              <Route className="h-3.5 w-3.5" />
+              单馆精图定位
+            </button>
+          </div>
+          {onSetAsRouteStart && (
+            <button
+              type="button"
+              onClick={() => onSetAsRouteStart(booth)}
+              className={`flex w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                isRouteStart
+                  ? 'border-emerald-500 bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950'
+                  : 'border-emerald-300 bg-emerald-50/80 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:text-emerald-200'
+              }`}
+            >
+              <Compass className="h-3.5 w-3.5" />
+              {isRouteStart ? '✓ 已设为当前出发起点' : '设此摊为当前出发起点（从此重排路线）'}
+            </button>
+          )}
         </div>
 
         {/* Real-time CPP Publications */}

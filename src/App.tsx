@@ -35,10 +35,12 @@ import {
 } from 'lucide-react';
 import type {
   ActivityItem,
+  ArrivalOrigin,
   CompactBooth,
   EntryTicketMode,
   HallKey,
   ObstacleRect,
+  RouteStartPoint,
   RouteStop,
   SectionInfo,
   ServicePoint,
@@ -72,6 +74,8 @@ type SidebarTab = 'ips' | 'search' | 'route' | 'jargon' | 'activities';
 
 const STORAGE_STOPS_KEY = 'cp33_route_stops_v1';
 const STORAGE_ENTRY_KEY = 'cp33_entry_mode_v1';
+const STORAGE_ROUTE_START_KEY = 'cp33_route_start_v1';
+const STORAGE_ARRIVAL_ORIGIN_KEY = 'cp33_arrival_origin_v1';
 const STORAGE_IPS_KEY = 'cp33_selected_ips_v1';
 const STORAGE_SECS_KEY = 'cp33_selected_secs_v1';
 
@@ -165,6 +169,51 @@ export default function App() {
     return 'regular';
   });
 
+  const [arrivalOrigin, setArrivalOrigin] = useState<ArrivalOrigin>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_ARRIVAL_ORIGIN_KEY);
+      if (saved === 'hongqiao' || saved === 'metro2' || saved === 'taxi') return saved;
+    } catch {}
+    return 'hongqiao';
+  });
+
+  const [routeStart, setRouteStart] = useState<RouteStartPoint>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_ROUTE_START_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') {
+          if (
+            parsed.kind === 'gate' &&
+            (parsed.entryMode === 'regular' || parsed.entryMode === 'vip' || parsed.entryMode === 'coser')
+          ) {
+            return parsed as RouteStartPoint;
+          }
+          if (
+            parsed.kind === 'hall' &&
+            ['壹', '贰', '叁', '肆', '伍', '陆', '捌'].includes(parsed.hall)
+          ) {
+            return parsed as RouteStartPoint;
+          }
+          if (
+            parsed.kind === 'booth' &&
+            typeof parsed.boothCode === 'string' &&
+            ['壹', '贰', '叁', '肆', '伍', '陆', '捌'].includes(parsed.hall) &&
+            typeof parsed.x === 'number' &&
+            typeof parsed.y === 'number'
+          ) {
+            return parsed as RouteStartPoint;
+          }
+        }
+      }
+      const savedEntry = localStorage.getItem(STORAGE_ENTRY_KEY);
+      if (savedEntry === 'regular' || savedEntry === 'vip' || savedEntry === 'coser') {
+        return { kind: 'gate', entryMode: savedEntry };
+      }
+    } catch {}
+    return { kind: 'gate', entryMode: 'regular' };
+  });
+
   const [routeStops, setRouteStops] = useState<RouteStop[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_STOPS_KEY);
@@ -181,6 +230,30 @@ export default function App() {
       localStorage.setItem(STORAGE_ENTRY_KEY, entryMode);
     } catch {}
   }, [entryMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_ARRIVAL_ORIGIN_KEY, arrivalOrigin);
+    } catch {}
+  }, [arrivalOrigin]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_ROUTE_START_KEY, JSON.stringify(routeStart));
+    } catch {}
+  }, [routeStart]);
+
+  const handleChangeRouteStart = useCallback((nextStart: RouteStartPoint) => {
+    setRouteStart(nextStart);
+    if (nextStart.kind === 'gate') {
+      setEntryMode(nextStart.entryMode);
+    }
+  }, []);
+
+  const handleChangeEntryMode = useCallback((nextMode: EntryTicketMode) => {
+    setEntryMode(nextMode);
+    setRouteStart({ kind: 'gate', entryMode: nextMode });
+  }, []);
 
   useEffect(() => {
     try {
@@ -294,6 +367,7 @@ export default function App() {
     sourceLabel = '备份数据'
   ) => {
     setEntryMode(imported.entryMode);
+    setRouteStart(imported.routeStart || { kind: 'gate', entryMode: imported.entryMode });
 
     if (mode === 'replace') {
       setRouteStops(imported.stops);
@@ -493,7 +567,54 @@ export default function App() {
     return set;
   }, [selectedIpIds, selectedSectionIndices, ipCatalog, query, booths, searchResults, hallFilter]);
 
-  const plannedRoute = useMemo(() => planRoute(routeStops, entryMode), [routeStops, entryMode]);
+  const plannedRoute = useMemo(
+    () => planRoute(routeStops, entryMode, routeStart),
+    [routeStops, entryMode, routeStart]
+  );
+
+  const findBoothByCodeInput = useCallback(
+    (rawInput: string): CompactBooth | null => {
+      const trimmed = rawInput.trim().toUpperCase().replace(/\s+/g, '');
+      if (!trimmed) return null;
+      const exact = searchIndex.boothByCode.get(trimmed);
+      if (exact) return exact;
+      // Support Chinese hall prefixes like 二馆K16 / 2.1馆K16 / 2馆K16
+      const aliasMap: Record<string, HallKey> = {
+        '1.1馆': '壹', '1.1H': '壹', '1馆': '壹', '一馆': '壹', '同人壹': '壹',
+        '2.1馆': '贰', '2.1H': '贰', '2馆': '贰', '二馆': '贰', '同人贰': '贰',
+        '3.1馆': '叁', '3.1H': '叁', '3馆': '叁', '三馆': '叁', '同人叁': '叁',
+        '4.1馆': '肆', '4.1H': '肆', '4馆': '肆', '四馆': '肆', '同人肆': '肆',
+        '5.1馆': '伍', '5.1H': '伍', '5馆': '伍', '五馆': '伍', '企业伍': '伍',
+        '6.1馆': '陆', '6.1H': '陆', '6馆': '陆', '六馆': '陆', '企业陆': '陆',
+        '8.1馆': '捌', '8.1H': '捌', '8馆': '捌', '八馆': '捌', '同人捌': '捌',
+      };
+      for (const [prefix, hk] of Object.entries(aliasMap)) {
+        if (trimmed.startsWith(prefix)) {
+          const rest = trimmed.slice(prefix.length);
+          const candidate = searchIndex.boothByCode.get(`${hk}${rest}`);
+          if (candidate) return candidate;
+        }
+      }
+      // Fallback to top booth hit from runSearch
+      const res = runSearch(rawInput, sections, booths, searchIndex, 'ALL');
+      return res.booths[0]?.booth || null;
+    },
+    [searchIndex, sections, booths]
+  );
+
+  const setBoothAsRouteStart = useCallback((booth: CompactBooth) => {
+    setRouteStart({
+      kind: 'booth',
+      boothCode: booth.c,
+      hall: booth.h,
+      x: booth.x + booth.w / 2,
+      y: booth.y + booth.ht / 2,
+      label: booth.sn || booth.cn || undefined,
+    });
+    setSyncNotice(
+      `已将 ${booth.c}（${HALL_BY_KEY[booth.h].shortLabel}）设为出发起点，路线已自动重排！`
+    );
+  }, []);
   const routeBoothSet = useMemo(() => new Set(routeStops.map((s) => s.boothCode)), [routeStops]);
   const routeStopByCode = useMemo(
     () => new Map(routeStops.map((s) => [s.boothCode, s])),
@@ -1791,10 +1912,15 @@ export default function App() {
             {tab === 'route' && (
               <RoutePanel
                 entryMode={entryMode}
+                routeStart={routeStart}
+                arrivalOrigin={arrivalOrigin}
                 plannedRoute={plannedRoute}
                 selectedIpIds={selectedIpIds}
                 selectedSectionIndices={selectedSectionIndices}
-                onChangeEntryMode={setEntryMode}
+                onChangeEntryMode={handleChangeEntryMode}
+                onChangeRouteStart={handleChangeRouteStart}
+                onChangeArrivalOrigin={setArrivalOrigin}
+                onFindBoothByCode={findBoothByCodeInput}
                 onToggleDone={(id) =>
                   setRouteStops((prev) =>
                     prev.map((s) => {
@@ -1863,11 +1989,13 @@ export default function App() {
               highlightBoothCodes={highlightBoothCodes}
               selectedBooth={selectedBooth}
               entryMode={entryMode}
+              routeStart={routeStart}
               plannedRoute={plannedRoute}
               theme={resolvedTheme}
               detailOpen={Boolean(selectedBooth)}
               keyboardEnabled={!anyModalOpen}
               onSelectHall={(h) => setActiveHall(h)}
+              onChangeRouteStart={handleChangeRouteStart}
             />
           ) : (
             <HallCanvasMap
@@ -1952,6 +2080,9 @@ export default function App() {
               section={sections[selectedBooth.si]}
               activities={activities}
               inRoute={routeBoothSet.has(selectedBooth.c)}
+              isRouteStart={
+                routeStart.kind === 'booth' && routeStart.boothCode === selectedBooth.c
+              }
               wantedWorks={routeStopByCode.get(selectedBooth.c)?.wantedWorks || []}
               boothIndex={navBoothIndex}
               totalBooths={navBoothList.length}
@@ -1962,6 +2093,7 @@ export default function App() {
               onModalOpenChange={setBoothModalOpen}
               onClose={() => setSelectedBooth(null)}
               onToggleRoute={toggleBoothInRoute}
+              onSetAsRouteStart={setBoothAsRouteStart}
               onBookmarkWorkToRoute={bookmarkWorkToRoute}
               onLocateOnMap={locateBooth}
               onFilterSection={(si) => {
