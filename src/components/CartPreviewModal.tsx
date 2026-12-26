@@ -4,6 +4,7 @@ import {
   BookOpen,
   CheckCircle2,
   Circle,
+  Flame,
   ImageOff,
   Loader2,
   MapPin,
@@ -17,6 +18,7 @@ import {
   getCachedCircleWorks,
   type CircleWorksResult,
 } from '../lib/circleWorksCache';
+import { formatHeatCount, getCachedWorkHeat, requestWorkHeats } from '../lib/workHeatCache';
 import { HALL_BY_KEY } from '../lib/venue';
 
 interface CartEntry {
@@ -43,6 +45,7 @@ const CartItemCard: React.FC<CartItemCardProps> = React.memo(
     const circleId = booth?.cid || '';
     const [visible, setVisible] = useState(false);
     const [imgFailed, setImgFailed] = useState(false);
+    const [hotCount, setHotCount] = useState<number | undefined>(undefined);
     const [result, setResult] = useState<CircleWorksResult | undefined>(() =>
       getCachedCircleWorks(circleId)
     );
@@ -100,6 +103,18 @@ const CartItemCard: React.FC<CartItemCardProps> = React.memo(
     }, [workName, works]);
 
     const targetWork = works[matchedIdx] || works.find((w) => w.cover) || works[0];
+    const targetWorkId = targetWork?.id || 0;
+
+    useEffect(() => {
+      if (!visible || !targetWorkId) return;
+      const cached = getCachedWorkHeat(targetWorkId);
+      if (cached !== undefined) {
+        setHotCount(cached);
+        return;
+      }
+      return requestWorkHeats([targetWorkId], (_id, hot) => setHotCount(hot));
+    }, [visible, targetWorkId]);
+
     const coverUrl = !imgFailed && targetWork?.cover ? targetWork.cover : '';
     const displayTitle = workName || targetWork?.name || stop.shopName || stop.circleName || stop.boothCode;
     const hallShort = HALL_BY_KEY[stop.hall]?.shortLabel || stop.hall;
@@ -175,6 +190,13 @@ const CartItemCard: React.FC<CartItemCardProps> = React.memo(
           >
             {stop.done ? '已买' : workName ? '记本' : '整摊'}
           </span>
+
+          {typeof hotCount === 'number' && hotCount > 0 && (
+            <span className="pointer-events-none absolute bottom-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-md bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 backdrop-blur-xs">
+              <Flame className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
+              {formatHeatCount(hotCount)}
+            </span>
+          )}
         </button>
 
         {/* Bottom Info & Quick Actions */}

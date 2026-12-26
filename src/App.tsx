@@ -511,6 +511,20 @@ export default function App() {
     [sections]
   );
 
+  const openBoothWorkPreview = useCallback(
+    (booth: CompactBooth, works: LiveWork[], index: number) => {
+      setSearchPreviewQueue({
+        works,
+        index,
+        boothLabels: works.map(
+          () => `${booth.c} · ${booth.sn || booth.cn || HALL_BY_KEY[booth.h].shortLabel}`
+        ),
+        booths: works.map(() => booth),
+      });
+    },
+    []
+  );
+
   const removeWantedWork = useCallback((stopId: string, workName: string) => {
     setRouteStops((prev) =>
       prev.map((s) => {
@@ -834,6 +848,7 @@ export default function App() {
                 onToggleSection={toggleSectionSelection}
                 onClearSelection={clearAllFilters}
                 onLocateBooth={locateBooth}
+                onOpenWorkPreview={openBoothWorkPreview}
                 onToggleBoothInRoute={toggleBoothInRoute}
                 onOpenMapWithFilter={(targetHall) => {
                   setActiveHall(targetHall);
@@ -1153,7 +1168,9 @@ export default function App() {
                                       sections={sections}
                                       routeBoothSet={routeBoothSet}
                                       layout="sidebar"
+                                      showInlineRotateBar
                                       onOpenBooth={locateBooth}
+                                      onOpenWorkPreview={openBoothWorkPreview}
                                       onToggleRoute={toggleBoothInRoute}
                                     />
                                   ) : (
@@ -1351,7 +1368,9 @@ export default function App() {
                             sections={sections}
                             routeBoothSet={routeBoothSet}
                             layout="sidebar"
+                            showInlineRotateBar
                             onOpenBooth={locateBooth}
+                            onOpenWorkPreview={openBoothWorkPreview}
                             onToggleRoute={toggleBoothInRoute}
                           />
                         ) : (
@@ -1633,6 +1652,7 @@ export default function App() {
           sections={sections}
           routeBoothSet={routeBoothSet}
           onOpenBooth={locateBooth}
+          onOpenWorkPreview={openBoothWorkPreview}
           onToggleRoute={toggleBoothInRoute}
           onClose={() => setCoverGallery(null)}
         />

@@ -1,12 +1,27 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BookOpen, Check, ImageOff, LayoutGrid, Loader2, Plus, X } from 'lucide-react';
-import type { CompactBooth, SectionInfo } from '../types';
+import {
+  BookOpen,
+  Check,
+  Flame,
+  ImageOff,
+  LayoutGrid,
+  Loader2,
+  Plus,
+  RefreshCw,
+  X,
+} from 'lucide-react';
+import type { CompactBooth, LiveWork, SectionInfo } from '../types';
 import {
   fetchCircleWorks,
   getCachedCircleWorks,
   type CircleWorksResult,
 } from '../lib/circleWorksCache';
+import {
+  formatHeatCount,
+  getCachedWorkHeat,
+  requestWorkHeats,
+} from '../lib/workHeatCache';
 import { HALL_BY_KEY } from '../lib/venue';
 
 interface BoothCoverTileProps {
@@ -14,15 +29,31 @@ interface BoothCoverTileProps {
   section?: SectionInfo;
   inRoute: boolean;
   compact?: boolean;
+  globalCycleEpoch?: number;
   onOpenBooth: (booth: CompactBooth) => void;
+  onOpenWorkPreview?: (booth: CompactBooth, works: LiveWork[], index: number) => void;
   onToggleRoute: (booth: CompactBooth) => void;
+  onHeatResolved?: (boothCode: string, peakHeat: number) => void;
 }
 
 const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
-  ({ booth, section, inRoute, compact = false, onOpenBooth, onToggleRoute }) => {
+  ({
+    booth,
+    section,
+    inRoute,
+    compact = false,
+    globalCycleEpoch = 0,
+    onOpenBooth,
+    onOpenWorkPreview,
+    onToggleRoute,
+    onHeatResolved,
+  }) => {
     const tileRef = useRef<HTMLDivElement>(null);
+    const swipeRef = useRef<{ x: number; y: number; swiped: boolean }>({ x: 0, y: 0, swiped: false });
     const [visible, setVisible] = useState(false);
-    const [imgFailed, setImgFailed] = useState(false);
+    const [failedCovers, setFailedCovers] = useState<Set<number>>(() => new Set());
+    const [localPageOffset, setLocalPageOffset] = useState(0);
+    const [heatMap, setHeatMap] = useState<Record<number, number>>({});
     const [result, setResult] = useState<CircleWorksResult | undefined>(() =>
       getCachedCircleWorks(booth.cid)
     );
@@ -30,7 +61,9 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
 
     // Sync cached state if booth.cid changes
     useEffect(() => {
-      setImgFailed(false);
+      setFailedCovers(new Set());
+      setLocalPageOffset(0);
+      setHeatMap({});
       const cached = getCachedCircleWorks(booth.cid);
       setResult(cached);
       setLoading(false);
@@ -72,11 +105,136 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
       };
     }, [visible, result, booth.cid]);
 
-    const firstWork = result?.works.find((w) => w.cover) || result?.works[0];
-    const coverUrl = !imgFailed && firstWork?.cover ? firstWork.cover : '';
-    const workCount = result?.total || result?.works.length || 0;
-    const titleLine = firstWork?.name || booth.sn || booth.cn || booth.c;
-    const subLine = booth.sn || booth.cn || section?.raw || HALL_BY_KEY[booth.h].shortLabel;
+    const allWorks = result?.works || [];
+    // Collect works that actually have valid cover URLs (keep original index into allWorks for direct preview)
+    const coverWorks = useMemo(() => {
+      const list: Array<{ work: LiveWork; origIndex: number }> = [];
+      allWorks.forEach((w, idx) => {
+        if (w.cover && !failedCovers.has(w.id || idx)) {
+          list.push({ work: w, origIndex: idx });
+        }
+      });
+      return list;
+    }, [allWorks, failedCovers]);
+
+    const pageCount = Math.max(1, Math.ceil(coverWorks.length / 4));
+    const currentPage = (localPageOffset + globalCycleEpoch) % pageCount;
+
+    const visibleSlice = useMemo(() => {
+      if (coverWorks.length === 0) return [];
+      const start = currentPage * 4;
+      let slice = coverWorks.slice(start, start + 4);
+      // If the last page has fewer than 4 items and the booth has >= 4 total covers, wrap smoothly to fill 2x2
+      if (slice.length < 4 && coverWorks.length >= 4) {
+        const needed = 4 - slice.length;
+        slice = [...slice, ...coverWorks.slice(0, needed)];
+      }
+      return slice;
+    }, [coverWorks, currentPage]);
+
+    // Request real CPP doujinshiHotCount for the visible collage works (batched & edge-cached)
+    const visibleWorkIdsKey = visibleSlice.map((s) => s.work.id).join(',');
+    useEffect(() => {
+      if (!visible || visibleSlice.length === 0) return;
+      const ids = visibleSlice.map((s) => s.work.id).filter((id) => id > 0);
+      if (ids.length === 0) return;
+
+      // Seed immediately from synchronous cache
+      const initial: Record<number, number> = {};
+      let hasInitial = false;
+      for (const id of ids) {
+        const h = getCachedWorkHeat(id);
+        if (h !== undefined) {
+          initial[id] = h;
+          hasInitial = true;
+        }
+      }
+      if (hasInitial) {
+        setHeatMap((prev) => ({ ...prev, ...initial }));
+      }
+
+      const cancel = requestWorkHeats(ids, (id, hot) => {
+        setHeatMap((prev) => (prev[id] === hot ? prev : { ...prev, [id]: hot }));
+      });
+      return cancel;
+    }, [visible, visibleWorkIdsKey]);
+
+    // Compute peak heat across known works in this booth and report to parent (for gallery heat sorting)
+    const peakHeat = useMemo(() => {
+      let max = -1;
+      for (const w of allWorks) {
+        const h = heatMap[w.id] ?? getCachedWorkHeat(w.id);
+        if (typeof h === 'number' && h > max) max = h;
+      }
+      return max >= 0 ? max : null;
+    }, [allWorks, heatMap]);
+
+    useEffect(() => {
+      if (peakHeat !== null && onHeatResolved) {
+        onHeatResolved(booth.c, peakHeat);
+      }
+    }, [booth.c, peakHeat, onHeatResolved]);
+
+    const workCount = result?.total || allWorks.length || 0;
+    const firstWork = visibleSlice[0]?.work || allWorks[0];
+    const titleLine = booth.sn || booth.cn || firstWork?.name || booth.c;
+    const subLine =
+      firstWork?.name && firstWork.name !== titleLine
+        ? firstWork.name
+        : section?.raw || HALL_BY_KEY[booth.h].shortLabel;
+
+    const cycleNextPage = (e?: React.MouseEvent) => {
+      e?.stopPropagation();
+      if (pageCount <= 1) return;
+      setLocalPageOffset((p) => (p + 1) % pageCount);
+    };
+
+    const handleSubTileClick = (origIndex: number) => {
+      if (swipeRef.current.swiped) {
+        swipeRef.current.swiped = false;
+        return;
+      }
+      if (onOpenWorkPreview && allWorks.length > 0) {
+        onOpenWorkPreview(booth, allWorks, origIndex);
+      } else {
+        onOpenBooth(booth);
+      }
+    };
+
+    const renderSubTile = (item: { work: LiveWork; origIndex: number }, extraCls = '') => {
+      const { work, origIndex } = item;
+      const hot = heatMap[work.id] ?? getCachedWorkHeat(work.id);
+      return (
+        <button
+          key={`${work.id || origIndex}-${currentPage}`}
+          type="button"
+          onClick={() => handleSubTileClick(origIndex)}
+          className={`group/cell relative h-full w-full overflow-hidden bg-slate-100 text-left dark:bg-slate-900 focus:outline-none ${extraCls}`}
+          title={`点击预览：${work.name}${typeof hot === 'number' ? `（热度 ${hot}）` : ''}`}
+        >
+          <img
+            src={work.cover}
+            alt={work.name}
+            loading="lazy"
+            decoding="async"
+            onError={() =>
+              setFailedCovers((prev) => {
+                const next = new Set(prev);
+                next.add(work.id || origIndex);
+                return next;
+              })
+            }
+            className="h-full w-full object-cover transition-transform duration-200 group-hover/cell:scale-[1.06]"
+          />
+          {typeof hot === 'number' && hot > 0 && (
+            <span className="pointer-events-none absolute bottom-1 left-1 inline-flex items-center gap-0.5 rounded bg-slate-950/75 px-1 py-0.5 text-[9px] font-bold text-amber-300 backdrop-blur-xs">
+              <Flame className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
+              {formatHeatCount(hot)}
+            </span>
+          )}
+        </button>
+      );
+    };
 
     return (
       <div
@@ -87,29 +245,54 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
             : 'border-slate-200 dark:border-slate-700/80'
         }`}
       >
-        {/* Clickable Cover Preview Area -> Opens Booth Detail */}
-        <button
-          type="button"
-          onClick={() => onOpenBooth(booth)}
-          className="relative w-full aspect-[3/4] overflow-hidden bg-slate-100 text-left dark:bg-slate-900/90 focus:outline-none"
-          title={`查看 ${booth.c}（${booth.sn || booth.cn || booth.c}）全部刊物与地图定位`}
+        {/* Adaptive 1x1 / 2x1 / 1+2 / 2x2 Mosaic Collage Area (supports swipe-to-rotate on touch) */}
+        <div
+          className="relative w-full aspect-[3/4] overflow-hidden bg-slate-200 dark:bg-slate-900"
+          onTouchStart={(e) => {
+            if (e.touches.length !== 1) return;
+            swipeRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, swiped: false };
+          }}
+          onTouchEnd={(e) => {
+            if (pageCount <= 1 || e.changedTouches.length !== 1) return;
+            const dx = e.changedTouches[0].clientX - swipeRef.current.x;
+            const dy = e.changedTouches[0].clientY - swipeRef.current.y;
+            if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+              swipeRef.current.swiped = true;
+              setLocalPageOffset((p) => (dx < 0 ? (p + 1) % pageCount : (p - 1 + pageCount) % pageCount));
+            }
+          }}
         >
-          {coverUrl ? (
-            <img
-              src={coverUrl}
-              alt={titleLine}
-              loading="lazy"
-              decoding="async"
-              onError={() => setImgFailed(true)}
-              className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
-            />
-          ) : loading || (!result && booth.cid) ? (
-            <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-slate-100 to-slate-200/70 text-slate-400 dark:from-slate-800 dark:to-slate-900">
-              <Loader2 className="h-5 w-5 animate-spin text-sky-500/70" />
-              <span className="text-[10px]">加载首图…</span>
+          {visibleSlice.length === 1 ? (
+            renderSubTile(visibleSlice[0])
+          ) : visibleSlice.length === 2 ? (
+            <div className="grid h-full w-full grid-cols-2 gap-[1.5px] bg-white/90 dark:bg-slate-950">
+              {visibleSlice.map((item) => renderSubTile(item))}
             </div>
+          ) : visibleSlice.length === 3 ? (
+            <div className="grid h-full w-full grid-cols-2 grid-rows-2 gap-[1.5px] bg-white/90 dark:bg-slate-950">
+              {renderSubTile(visibleSlice[0], 'row-span-2')}
+              {renderSubTile(visibleSlice[1])}
+              {renderSubTile(visibleSlice[2])}
+            </div>
+          ) : visibleSlice.length >= 4 ? (
+            <div className="grid h-full w-full grid-cols-2 grid-rows-2 gap-[1.5px] bg-white/90 dark:bg-slate-950">
+              {visibleSlice.slice(0, 4).map((item) => renderSubTile(item))}
+            </div>
+          ) : loading || (!result && booth.cid) ? (
+            <button
+              type="button"
+              onClick={() => onOpenBooth(booth)}
+              className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-slate-100 to-slate-200/70 text-slate-400 dark:from-slate-800 dark:to-slate-900"
+            >
+              <Loader2 className="h-5 w-5 animate-spin text-sky-500/70" />
+              <span className="text-[10px]">加载拼图…</span>
+            </button>
           ) : (
-            <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-2 text-center bg-gradient-to-br from-slate-100 via-slate-50 to-slate-100 text-slate-400 dark:from-slate-800/90 dark:via-slate-900 dark:to-slate-800/90">
+            <button
+              type="button"
+              onClick={() => onOpenBooth(booth)}
+              className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-2 text-center bg-gradient-to-br from-slate-100 via-slate-50 to-slate-100 text-slate-400 dark:from-slate-800/90 dark:via-slate-900 dark:to-slate-800/90"
+            >
               {workCount > 0 ? (
                 <BookOpen className="h-5 w-5 text-sky-500/70" />
               ) : (
@@ -118,31 +301,72 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
               <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 line-clamp-2 leading-snug">
                 {workCount > 0 ? firstWork?.name || '已登记刊物（无封面）' : 'CPP 暂未公开封面'}
               </span>
-            </div>
+            </button>
           )}
 
-          {/* Top-left Booth Code Badge */}
-          <span className="absolute left-1.5 top-1.5 rounded-md bg-slate-950/80 px-1.5 py-0.5 text-[11px] font-black tracking-tight text-white backdrop-blur-xs shadow-xs">
+          {/* Top-left Booth Code Badge (tap jumps straight to Booth Detail) */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenBooth(booth);
+            }}
+            className="absolute left-1.5 top-1.5 rounded-md bg-slate-950/80 px-1.5 py-0.5 text-[11px] font-black tracking-tight text-white backdrop-blur-xs shadow-xs hover:bg-sky-600 transition"
+            title={`进入 ${booth.c} 摊位详情`}
+          >
             {booth.c}
-          </span>
+          </button>
 
-          {/* Top-right Work Count Badge */}
-          {workCount > 0 && (
-            <span className="absolute right-1.5 top-1.5 rounded-md bg-sky-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
-              {workCount}件
-            </span>
+          {/* Top-right Work Count / Peak Heat Badge */}
+          <div className="pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-1">
+            {peakHeat !== null && peakHeat > 0 && visibleSlice.length <= 1 && (
+              <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-black text-slate-950 shadow-xs">
+                <Flame className="h-2.5 w-2.5 fill-slate-950" />
+                {formatHeatCount(peakHeat)}
+              </span>
+            )}
+            {workCount > 0 && (
+              <span className="rounded-md bg-sky-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                {workCount}件
+              </span>
+            )}
+          </div>
+
+          {/* Bottom-right Fast Rotate Pill when booth has >4 covers (1-tap flip to next 4 covers!) */}
+          {pageCount > 1 && (
+            <button
+              type="button"
+              onClick={cycleNextPage}
+              className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-0.5 rounded-full bg-slate-950/85 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs shadow hover:bg-sky-600 active:scale-95 transition"
+              title="轮换查看该摊下一批 4 张刊物封面（也可左右滑动）"
+              aria-label={`轮换 ${booth.c} 拼图`}
+            >
+              <RefreshCw className="h-2.5 w-2.5" />
+              <span>
+                {currentPage + 1}/{pageCount}
+              </span>
+            </button>
           )}
-        </button>
+        </div>
 
-        {/* Bottom Info + Quick Route Toggle */}
+        {/* Bottom Booth Bar: Click opens Booth Detail; Right button toggles Route */}
         <div className={`flex items-center gap-1.5 ${compact ? 'p-1.5' : 'p-2'}`}>
           <button
             type="button"
             onClick={() => onOpenBooth(booth)}
             className="min-w-0 flex-1 text-left"
+            title={`进入 ${booth.c} 摊位全部刊物与地图定位`}
           >
-            <div className="text-[11px] font-bold text-slate-900 dark:text-white truncate leading-tight">
-              {titleLine}
+            <div className="flex items-center gap-1">
+              <span className="text-[11px] font-bold text-slate-900 dark:text-white truncate leading-tight">
+                {titleLine}
+              </span>
+              {peakHeat !== null && peakHeat > 0 && visibleSlice.length > 1 && (
+                <span className="inline-flex shrink-0 items-center gap-0.5 text-[9px] font-bold text-amber-600 dark:text-amber-400">
+                  <Flame className="h-2.5 w-2.5 fill-current" />
+                  {formatHeatCount(peakHeat)}
+                </span>
+              )}
             </div>
             <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight">
               {subLine}
@@ -178,8 +402,12 @@ interface BoothCoverGridProps {
   sections: SectionInfo[];
   routeBoothSet: Set<string>;
   layout?: 'sidebar' | 'gallery';
+  globalCycleEpoch?: number;
+  showInlineRotateBar?: boolean;
   onOpenBooth: (booth: CompactBooth) => void;
+  onOpenWorkPreview?: (booth: CompactBooth, works: LiveWork[], index: number) => void;
   onToggleRoute: (booth: CompactBooth) => void;
+  onHeatResolved?: (boothCode: string, peakHeat: number) => void;
 }
 
 export const BoothCoverGrid: React.FC<BoothCoverGridProps> = ({
@@ -187,27 +415,53 @@ export const BoothCoverGrid: React.FC<BoothCoverGridProps> = ({
   sections,
   routeBoothSet,
   layout = 'sidebar',
+  globalCycleEpoch,
+  showInlineRotateBar = false,
   onOpenBooth,
+  onOpenWorkPreview,
   onToggleRoute,
+  onHeatResolved,
 }) => {
+  const [internalEpoch, setInternalEpoch] = useState(0);
+  const effectiveEpoch = globalCycleEpoch !== undefined ? globalCycleEpoch : internalEpoch;
+
   const gridCls =
     layout === 'gallery'
       ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3'
       : 'grid grid-cols-2 gap-2';
 
   return (
-    <div className={gridCls}>
-      {booths.map((booth) => (
-        <BoothCoverTile
-          key={booth.c}
-          booth={booth}
-          section={sections[booth.si]}
-          inRoute={routeBoothSet.has(booth.c)}
-          compact={layout === 'sidebar'}
-          onOpenBooth={onOpenBooth}
-          onToggleRoute={onToggleRoute}
-        />
-      ))}
+    <div className="space-y-1.5">
+      {showInlineRotateBar && booths.length > 0 && (
+        <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+          <span>点拼图单张直看大图 · 点底部摊名进详情</span>
+          <button
+            type="button"
+            onClick={() => setInternalEpoch((n) => n + 1)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2 py-0.5 font-bold text-sky-800 hover:bg-sky-100 active:scale-95 transition dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200"
+            title="把下方所有多图摊位的 2×2 拼图同步切到下一批封面"
+          >
+            <RefreshCw className="h-2.5 w-2.5" />
+            全部换图
+          </button>
+        </div>
+      )}
+      <div className={gridCls}>
+        {booths.map((booth) => (
+          <BoothCoverTile
+            key={booth.c}
+            booth={booth}
+            section={sections[booth.si]}
+            inRoute={routeBoothSet.has(booth.c)}
+            compact={layout === 'sidebar'}
+            globalCycleEpoch={effectiveEpoch}
+            onOpenBooth={onOpenBooth}
+            onOpenWorkPreview={onOpenWorkPreview}
+            onToggleRoute={onToggleRoute}
+            onHeatResolved={onHeatResolved}
+          />
+        ))}
+      </div>
     </div>
   );
 };
@@ -219,6 +473,7 @@ interface BoothCoverGalleryModalProps {
   sections: SectionInfo[];
   routeBoothSet: Set<string>;
   onOpenBooth: (booth: CompactBooth) => void;
+  onOpenWorkPreview?: (booth: CompactBooth, works: LiveWork[], index: number) => void;
   onToggleRoute: (booth: CompactBooth) => void;
   onClose: () => void;
 }
@@ -230,24 +485,43 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
   sections,
   routeBoothSet,
   onOpenBooth,
+  onOpenWorkPreview,
   onToggleRoute,
   onClose,
 }) => {
   const [limit, setLimit] = useState(48);
   const [onlyRoute, setOnlyRoute] = useState(false);
+  const [sortByHeat, setSortByHeat] = useState(false);
+  const [cycleEpoch, setCycleEpoch] = useState(0);
+  const [boothPeakHeat, setBoothPeakHeat] = useState<Record<string, number>>({});
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
         onClose();
+      } else if (
+        (e.key === 'r' || e.key === 'R') &&
+        !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
+      ) {
+        e.preventDefault();
+        setCycleEpoch((n) => n + 1);
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
 
-  const filteredBooths = onlyRoute ? booths.filter((b) => routeBoothSet.has(b.c)) : booths;
+  const handleHeatResolved = React.useCallback((code: string, heat: number) => {
+    setBoothPeakHeat((prev) => (prev[code] === heat ? prev : { ...prev, [code]: heat }));
+  }, []);
+
+  const filteredBooths = useMemo(() => {
+    const base = onlyRoute ? booths.filter((b) => routeBoothSet.has(b.c)) : booths;
+    if (!sortByHeat) return base;
+    return base.slice().sort((a, b) => (boothPeakHeat[b.c] ?? -1) - (boothPeakHeat[a.c] ?? -1));
+  }, [booths, onlyRoute, routeBoothSet, sortByHeat, boothPeakHeat]);
+
   const visibleBooths = filteredBooths.slice(0, limit);
 
   return createPortal(
@@ -255,23 +529,23 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
       className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/80 px-2 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:p-4 md:p-6 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label={`首图宫格预览：${title}`}
+      aria-label={`2×2 拼图宫格预览：${title}`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="flex h-[94dvh] sm:h-[90dvh] w-full max-w-7xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-        {/* Top Bar with pinned mobile-friendly Close button */}
+        {/* Top Bar with Rotate All, Sort by Heat, and pinned mobile-friendly Close button */}
         <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 sm:px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900 shrink-0">
           <div className="min-w-0 flex-1 flex items-center gap-2">
             <LayoutGrid className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white truncate">
-                {title} · 首图宫格速览
+                {title} · 2×2 拼图速览
               </h2>
               <p className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                共 {filteredBooths.length} 摊（按真实摊号顺序排列）
-                {subtitle ? ` · ${subtitle}` : ' · 点封面进摊位看全部刊物，点右下 + 直接加路线'}
+                共 {filteredBooths.length} 摊 · 点任意小图直开预览 · 按 R 或点「换一批」全屏轮换封面
+                {subtitle ? ` · ${subtitle}` : ''}
               </p>
             </div>
           </div>
@@ -279,11 +553,35 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={() => setCycleEpoch((n) => n + 1)}
+              className="inline-flex h-9 sm:h-8 items-center gap-1 rounded-xl border border-sky-300 bg-sky-50 px-2.5 text-[11px] font-bold text-sky-800 hover:bg-sky-100 active:scale-95 transition dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200"
+              title="所有多图摊位同步轮换到下一批 4 张封面 (快捷键 R)"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span className="hidden xs:inline sm:inline">换一批</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSortByHeat((v) => !v)}
+              className={`inline-flex h-9 sm:h-8 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-bold transition ${
+                sortByHeat
+                  ? 'border-amber-500 bg-amber-500 text-slate-950'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-amber-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+              }`}
+              title="切换按真实摊号顺序 / 按已加载热度高→低排序"
+            >
+              <Flame className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{sortByHeat ? '热度↓' : '按热度'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setOnlyRoute((v) => !v);
                 setLimit(48);
               }}
-              className={`inline-flex h-9 sm:h-8 items-center rounded-xl border px-2.5 text-[11px] font-bold transition ${
+              className={`hidden sm:inline-flex h-8 items-center rounded-xl border px-2.5 text-[11px] font-bold transition ${
                 onlyRoute
                   ? 'border-emerald-500 bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950'
                   : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-sky-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
@@ -296,7 +594,7 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
               type="button"
               onClick={onClose}
               className="inline-flex h-9 sm:h-8 shrink-0 items-center justify-center gap-1 rounded-xl border border-slate-300 bg-slate-100 px-3 sm:px-2.5 text-xs font-bold text-slate-800 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 active:scale-95 transition dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-rose-500/50 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
-              aria-label="关闭首图宫格"
+              aria-label="关闭拼图宫格"
             >
               <X className="h-4 w-4 stroke-[2.5]" />
               <span>关闭</span>
@@ -304,7 +602,7 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
           </div>
         </div>
 
-        {/* Scrollable Cover Grid */}
+        {/* Scrollable Mosaic Grid */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
           {visibleBooths.length === 0 ? (
             <div className="flex h-48 items-center justify-center text-xs text-slate-500 dark:text-slate-400">
@@ -317,11 +615,14 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
                 sections={sections}
                 routeBoothSet={routeBoothSet}
                 layout="gallery"
+                globalCycleEpoch={cycleEpoch}
                 onOpenBooth={(b) => {
                   onClose();
                   onOpenBooth(b);
                 }}
+                onOpenWorkPreview={onOpenWorkPreview}
                 onToggleRoute={onToggleRoute}
+                onHeatResolved={handleHeatResolved}
               />
 
               {filteredBooths.length > limit && (
@@ -330,7 +631,7 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
                   onClick={() => setLimit((n) => n + 48)}
                   className="w-full rounded-xl border border-slate-300 bg-white py-2.5 text-xs font-bold text-sky-700 hover:border-sky-500 hover:bg-sky-50 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300"
                 >
-                  继续加载更多摊位首图（已显示 {visibleBooths.length} / 共 {filteredBooths.length} 摊）
+                  继续加载更多摊位拼图（已显示 {visibleBooths.length} / 共 {filteredBooths.length} 摊）
                 </button>
               )}
             </div>
