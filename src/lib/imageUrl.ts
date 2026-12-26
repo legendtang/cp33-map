@@ -4,8 +4,21 @@
  * while making 2x2 booth cover grids load ~10-40x faster on convention-hall cellular networks.
  */
 
+export const ALLCPP_IMAGE_BASE = 'https://imagecdn3.allcpp.cn/upload';
+
+/** Resolve relative ALLCPP upload paths (e.g. '/2024/3/xxx.jpg') to full HTTPS URLs */
+export function resolveAllcppImageUrl(rawUrl: string, base: string = ALLCPP_IMAGE_BASE): string {
+  const s = (rawUrl || '').trim();
+  if (!s) return '';
+  if (s.startsWith('http://') || s.startsWith('https://')) return s;
+  if (s.startsWith('//')) return `https:${s}`;
+  if (s.startsWith('/upload/')) return `https://imagecdn3.allcpp.cn${s}`;
+  if (s.startsWith('/')) return `${base}${s}`;
+  return `${base}/${s}`;
+}
+
 function applyAllcppOssProcess(rawUrl: string, process: string): string {
-  const trimmed = (rawUrl || '').trim();
+  const trimmed = resolveAllcppImageUrl(rawUrl);
   if (!trimmed) return '';
   try {
     const u = new URL(trimmed);

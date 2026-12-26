@@ -63,6 +63,7 @@ import { HallCanvasMap } from './components/HallCanvasMap';
 import { BoothDetailSheet } from './components/BoothDetailSheet';
 import { RoutePanel } from './components/RoutePanel';
 import { JargonGlossary } from './components/JargonGlossary';
+import { ComicPreviewModal } from './components/ComicPreviewModal';
 import { ActivitiesPanel } from './components/ActivitiesPanel';
 import { IpFilterExplorer } from './components/IpFilterExplorer';
 import { OfficialGuidesModal } from './components/OfficialGuidesModal';
@@ -128,6 +129,11 @@ export default function App() {
   const [selectedBooth, setSelectedBooth] = useState<CompactBooth | null>(null);
   const [focusRequest, setFocusRequest] = useState<{ boothCode: string; seq: number } | null>(null);
   const [guidesOpen, setGuidesOpen] = useState(false);
+  const [comicPreviewState, setComicPreviewState] = useState<{
+    open: boolean;
+    comicId?: number | null;
+    initialQuery?: string;
+  }>({ open: false });
   const [boothModalOpen, setBoothModalOpen] = useState(false);
   const [searchPreviewQueue, setSearchPreviewQueue] = useState<{
     works: LiveWork[];
@@ -369,7 +375,10 @@ export default function App() {
     };
   }, []);
 
-  const searchIndex = useMemo(() => buildSearchIndex(sections, booths), [sections, booths]);
+  const searchIndex = useMemo(
+    () => buildSearchIndex(sections, booths, cp33Samples),
+    [sections, booths, cp33Samples]
+  );
   const ipCatalog = useMemo(() => buildIpCatalog(sections, booths), [sections, booths]);
   const validIpIdSet = useMemo(() => new Set(ipCatalog.map((g) => g.id)), [ipCatalog]);
 
@@ -1099,6 +1108,20 @@ export default function App() {
             <span>({totalBookmarkedWorks > 0 ? totalBookmarkedWorks : routeStops.length})</span>
           </button>
 
+          {/* CP33 Original Comic Story Preview Hub Button */}
+          {cp33Samples && cp33Samples.totalWorks > 0 && (
+            <button
+              type="button"
+              onClick={() => setComicPreviewState({ open: true })}
+              className="inline-flex items-center gap-1 rounded-lg border border-cyan-300 bg-cyan-50 px-2 py-1.5 text-[11px] font-bold text-cyan-800 hover:bg-cyan-100 dark:border-cyan-500/40 dark:bg-cyan-500/15 dark:text-cyan-200"
+              title="打开 CP33 原创漫画剧情抢先看（226 部原创漫画完整条漫/翻页试阅）"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">漫画抢先看</span>
+              <span className="text-[10px] opacity-80">({cp33Samples.totalWorks})</span>
+            </button>
+          )}
+
           {/* Official High-Res Guides Lightbox Button */}
           <button
             type="button"
@@ -1713,11 +1736,31 @@ export default function App() {
                       </div>
                     )}
 
-                    {/* 2. Matched Sampled Publications */}
+                    {/* 2. Matched Sampled Publications & CP33 Original Comic Previews */}
                     {searchResults.works.length > 0 && (
                       <div className="space-y-2">
-                        <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                          匹配代表刊物 / 制品（{searchResults.works.length}，点击直接看大图与简介）
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                            匹配代表刊物 / 原创漫画试阅（{searchResults.works.length}，点击直接阅读）
+                          </div>
+                          {cp33Samples && searchResults.works.some((w) => w.isComicSample) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setComicPreviewState({
+                                  open: true,
+                                  initialQuery:
+                                    /^(原创|创摊|原创漫画|抢先看|剧情试阅|漫画试阅)$/.test(query.trim())
+                                      ? ''
+                                      : query.trim(),
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-cyan-300 bg-cyan-50 px-2 py-1 text-[10px] font-bold text-cyan-800 hover:bg-cyan-100 dark:border-cyan-500/40 dark:bg-cyan-500/15 dark:text-cyan-200"
+                            >
+                              <BookOpen className="h-3 w-3" />
+                              打开漫画抢先看连读 →
+                            </button>
+                          )}
                         </div>
                         <div className="space-y-1.5">
                           {searchResults.works.slice(0, 15).map((w, workIdx) => (
@@ -1728,19 +1771,26 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => {
+                                  if (w.isComicSample && cp33Samples) {
+                                    setComicPreviewState({ open: true, comicId: w.id });
+                                    return;
+                                  }
                                   const list = searchResults.works.slice(0, 15);
                                   setSearchPreviewQueue({
                                     works: list.map((item) => ({
                                       id: item.id,
+                                      worksId: item.worksId,
                                       name: item.name,
                                       type: item.type,
                                       theme: item.theme || item.section.ip,
                                       tags: item.tag ? item.tag.split('|').filter(Boolean) : [],
-                                      intro: '',
-                                      cover: '',
+                                      intro: item.intro || '',
+                                      cover: item.cover || '',
+                                      samplePics: item.samplePics,
                                       saleStatus: null,
-                                      authors: [],
+                                      authors: item.author ? [item.author] : [],
                                       cppUrl: `https://www.allcpp.cn/d/${item.id}.do`,
+                                      confirmedCp33: item.isComicSample ? true : undefined,
                                     })),
                                     index: workIdx,
                                     boothLabels: list.map((item) =>
@@ -1756,7 +1806,13 @@ export default function App() {
                                 <div className="flex items-start justify-between gap-2">
                                   <span className="text-xs font-bold text-slate-900 dark:text-white">{w.name}</span>
                                   {w.type && (
-                                    <span className="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                                    <span
+                                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                        w.isComicSample
+                                          ? 'bg-cyan-100 text-cyan-800 dark:bg-cyan-500/20 dark:text-cyan-300'
+                                          : 'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300'
+                                      }`}
+                                    >
                                       {w.type}
                                     </span>
                                   )}
@@ -1767,7 +1823,12 @@ export default function App() {
                                       {w.booth.c} ({HALL_BY_KEY[w.booth.h].shortLabel})
                                     </span>
                                   )}
-                                  <span className="text-emerald-700 dark:text-emerald-300/90">原作：{w.theme || w.section.ip}</span>
+                                  {w.author && (
+                                    <span className="text-cyan-700 dark:text-cyan-300">作者：{w.author}</span>
+                                  )}
+                                  <span className="text-emerald-700 dark:text-emerald-300/90">
+                                    {w.isComicSample ? `分类：${w.theme}` : `原作：${w.theme || w.section.ip}`}
+                                  </span>
                                   {w.booth?.sn && <span className="truncate">摊名：{w.booth.sn}</span>}
                                 </div>
                               </button>
@@ -1986,9 +2047,11 @@ export default function App() {
               <ActivitiesPanel
                 activities={activities}
                 commercialExtra={commercialExtra}
+                cp33Samples={cp33Samples}
                 boothByCode={searchIndex.boothByCode}
                 onLocateBooth={locateBooth}
                 onAddBoothToRoute={addBoothToRoute}
+                onOpenComicPreview={() => setComicPreviewState({ open: true })}
               />
             )}
           </div>
@@ -2107,6 +2170,13 @@ export default function App() {
               totalBooths={navBoothList.length}
               hasPrevBooth={navBoothIndex > 0}
               hasNextBooth={navBoothIndex >= 0 && navBoothIndex < navBoothList.length - 1}
+              suspendShortcuts={
+                comicPreviewState.open ||
+                cartOpen ||
+                guidesOpen ||
+                changelogOpen ||
+                Boolean(searchPreviewQueue)
+              }
               onPrevBooth={goPrevNavBooth}
               onNextBooth={goNextNavBooth}
               onModalOpenChange={setBoothModalOpen}
@@ -2294,6 +2364,19 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+      {comicPreviewState.open && cp33Samples && (
+        <ComicPreviewModal
+          samplesData={cp33Samples}
+          boothByCode={searchIndex.boothByCode}
+          routeBoothSet={routeBoothSet}
+          routeStopByCode={routeStopByCode}
+          initialComicId={comicPreviewState.comicId ?? null}
+          initialQuery={comicPreviewState.initialQuery || ''}
+          onLocateBooth={locateBooth}
+          onBookmarkWorkToRoute={bookmarkWorkToRoute}
+          onClose={() => setComicPreviewState({ open: false })}
+        />
       )}
       {searchPreviewQueue && (() => {
         const curBooth = searchPreviewQueue.booths[searchPreviewQueue.index];

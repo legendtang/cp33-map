@@ -247,18 +247,54 @@ def split_sample_booth_codes(booth_no: str, valid_codes: set[str]) -> list[str]:
     return matched if matched else [raw]
 
 
+def compact_image_path(raw: str | None) -> str:
+    """Keep relative /YYYY/... path under IMAGE_CDN to save ~120 KB across 4,199 comic pages."""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    if s.startswith(IMAGE_CDN):
+        return s[len(IMAGE_CDN):]
+    if s.startswith("/upload/"):
+        return s[len("/upload"):]
+    return s
+
+
+def fetch_sample_pages_by_sort(cli: httpx.Client, sort_val: int) -> list[dict[str, Any]]:
+    items_all: list[dict[str, Any]] = []
+    page = 1
+    page_size = 50
+    while page <= 20:
+        r = get_with_retry(
+            cli,
+            "https://api.allcpp.cn/search/comic/sample/works",
+            {"eventMainId": EVENT_MAIN_ID, "size": page_size, "no": page, "sort": sort_val},
+        )
+        r.raise_for_status()
+        res = (r.json().get("result") or {})
+        items = res.get("items") or []
+        if not items:
+            break
+        items_all.extend(items)
+        total = int(res.get("total") or 0)
+        if page * page_size >= total or len(items) < page_size:
+            break
+        page += 1
+    return items_all
+
+
 def fetch_cp33_samples(cli: httpx.Client, valid_codes: set[str]) -> dict[str, Any]:
-    """Fetch all official CP33 comic sample works + hot picks keyed by boothNo."""
+    """Fetch ALL official CP33 original comic preview works (full pages + worksId + official rankings)."""
     by_booth: dict[str, list[dict[str, Any]]] = defaultdict(list)
     seen_ids_per_booth: dict[str, set[int]] = defaultdict(set)
     unique_work_ids: set[int] = set()
     hot_ids: set[int] = set()
 
-    # 1. Hot sample works
+    # 1. Official hot picks (sample/hot)
     try:
-        r_hot = cli.get(
+        r_hot = get_with_retry(
+            cli,
             "https://api.allcpp.cn/search/comic/sample/hot",
-            params={"eventMainId": EVENT_MAIN_ID},
+            {"eventMainId": EVENT_MAIN_ID, "size": 20},
         )
         if r_hot.status_code == 200:
             for item in (r_hot.json().get("result") or []):
@@ -268,60 +304,68 @@ def fetch_cp33_samples(cli: httpx.Client, valid_codes: set[str]) -> dict[str, An
     except Exception:
         pass
 
-    # 2. All paginated sample works
-    page = 1
-    page_size = 50
-    total_fetched = 0
-    while page <= 20:
-        r = get_with_retry(
-            cli,
-            "https://api.allcpp.cn/search/comic/sample/works",
-            {"eventMainId": EVENT_MAIN_ID, "size": page_size, "no": page, "sort": 0},
-        )
-        r.raise_for_status()
-        res = (r.json().get("result") or {})
-        items = res.get("items") or []
-        if not items:
-            break
+    # 2. Fetch all 3 official sort orders: 0=摊位号, 1=近期热门, 2=最近更新
+    items_booth = fetch_sample_pages_by_sort(cli, 0)
+    items_hot = fetch_sample_pages_by_sort(cli, 1)
+    items_latest = fetch_sample_pages_by_sort(cli, 2)
 
-        for it in items:
-            booth_no = str(it.get("boothNo") or "").strip()
-            did = int(it.get("doujinshiId") or 0)
-            if not booth_no or not did:
-                continue
+    hot_rank_map = {
+        int(it.get("doujinshiId") or 0): idx + 1
+        for idx, it in enumerate(items_hot)
+        if it.get("doujinshiId")
+    }
+    latest_rank_map = {
+        int(it.get("doujinshiId") or 0): idx + 1
+        for idx, it in enumerate(items_latest)
+        if it.get("doujinshiId")
+    }
 
-            cover = normalize_image_url(it.get("doujinshiCover"))
-            previews = [normalize_image_url(p) for p in (it.get("previewImages") or []) if p]
-            previews = [p for p in previews if p]
-            work_obj = {
-                "id": did,
-                "title": str(it.get("title") or "").strip(),
-                "desc": str(it.get("description") or "").strip()[:500],
-                "cover": cover,
-                "previews": previews[:12],
-                "tags": [str(t).strip() for t in (it.get("tags") or []) if str(t).strip()],
-                "inter": str(it.get("inter") or "").strip(),
-                "author": str(it.get("nickname") or "").strip(),
-                "wannaBuy": int(it.get("wannaBuy") or 0),
-                "hotPick": did in hot_ids or bool(it.get("worksIsRecommend")),
-            }
-            for target_code in split_sample_booth_codes(booth_no, valid_codes):
-                if did in seen_ids_per_booth[target_code]:
-                    continue
-                seen_ids_per_booth[target_code].add(did)
-                by_booth[target_code].append(work_obj)
+    total_preview_pages = 0
+    for idx, it in enumerate(items_booth):
+        booth_no = str(it.get("boothNo") or "").strip()
+        did = int(it.get("doujinshiId") or 0)
+        if not booth_no or not did:
+            continue
+
+        cover = compact_image_path(it.get("doujinshiCover"))
+        previews = [compact_image_path(p) for p in (it.get("previewImages") or []) if p]
+        previews = [p for p in previews if p]
+        target_codes = split_sample_booth_codes(booth_no, valid_codes)
+
+        work_obj = {
+            "id": did,
+            "worksId": int(it.get("worksId") or 0),
+            "boothNo": booth_no,
+            "booths": target_codes,
+            "title": str(it.get("title") or "").strip(),
+            "desc": str(it.get("description") or "").strip()[:600],
+            "cover": cover,
+            "previews": previews,
+            "tags": [str(t).strip() for t in (it.get("tags") or []) if str(t).strip()],
+            "inter": str(it.get("inter") or "").strip(),
+            "author": str(it.get("nickname") or "").strip(),
+            "boothRank": idx + 1,
+            "hotRank": hot_rank_map.get(did, 9999),
+            "latestRank": latest_rank_map.get(did, 9999),
+            "hotPick": did in hot_ids or bool(it.get("worksIsRecommend")),
+        }
+        if did not in unique_work_ids:
+            total_preview_pages += len(previews)
             unique_work_ids.add(did)
-
-        total = int(res.get("total") or 0)
-        if page * page_size >= total or len(items) < page_size:
-            break
-        page += 1
+        for target_code in target_codes:
+            if did in seen_ids_per_booth[target_code]:
+                continue
+            seen_ids_per_booth[target_code].add(did)
+            by_booth[target_code].append(work_obj)
 
     return {
         "eventMainId": EVENT_MAIN_ID,
         "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "imageBase": IMAGE_CDN,
+        "planningUrl": "https://www.allcpp.cn/p/62439.do",
         "totalWorks": len(unique_work_ids),
         "totalBooths": len(by_booth),
+        "totalPages": total_preview_pages,
         "byBooth": dict(by_booth),
     }
 

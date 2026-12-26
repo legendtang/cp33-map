@@ -1,4 +1,5 @@
-import type { CompactBooth, HallKey, JargonTerm, SectionInfo } from '../types';
+import type { CompactBooth, Cp33SamplesData, Cp33SampleWork, HallKey, JargonTerm, SectionInfo } from '../types';
+import { resolveAllcppImageUrl } from './imageUrl';
 
 export const GENERAL_JARGON: JargonTerm[] = [
   {
@@ -288,7 +289,30 @@ export interface SearchResults {
     sectionIndex: number;
     section: SectionInfo;
     booth?: CompactBooth;
+    /** Present when matched from official CP33 Original Comic Preview dataset */
+    isComicSample?: boolean;
+    worksId?: number;
+    author?: string;
+    previewCount?: number;
+    cover?: string;
+    samplePics?: string[];
+    intro?: string;
   }>;
+}
+
+export interface ComicSampleIndexEntry {
+  sample: Cp33SampleWork;
+  booth?: CompactBooth;
+  boothCodes: string[];
+  section?: SectionInfo;
+  sectionIndex: number;
+  titleNorm: string;
+  authorNorm: string;
+  interNorm: string;
+  tagsNorm: string[];
+  descNorm: string;
+  coverUrl: string;
+  previewUrls: string[];
 }
 
 export interface SearchIndex {
@@ -313,9 +337,15 @@ export interface SearchIndex {
   }>;
   boothByCircle: Map<string, CompactBooth>;
   boothByCode: Map<string, CompactBooth>;
+  comicSamples: ComicSampleIndexEntry[];
+  comicSamplesByBooth: Map<string, ComicSampleIndexEntry[]>;
 }
 
-export function buildSearchIndex(sections: SectionInfo[], booths: CompactBooth[]): SearchIndex {
+export function buildSearchIndex(
+  sections: SectionInfo[],
+  booths: CompactBooth[],
+  cp33Samples?: Cp33SamplesData | null
+): SearchIndex {
   const sectionNorms = sections.map((s) => {
     const core = s.ip.replace(/（[^）]*）|\([^)]*\)/g, '');
     return {
@@ -350,7 +380,51 @@ export function buildSearchIndex(sections: SectionInfo[], booths: CompactBooth[]
     };
   });
 
-  return { sectionNorms, boothNorms, boothByCircle, boothByCode };
+  const comicSamples: ComicSampleIndexEntry[] = [];
+  const comicSamplesByBooth = new Map<string, ComicSampleIndexEntry[]>();
+  if (cp33Samples?.byBooth) {
+    const imgBase = cp33Samples.imageBase;
+    const seenSampleIds = new Map<number, ComicSampleIndexEntry>();
+    for (const [boothCode, list] of Object.entries(cp33Samples.byBooth)) {
+      const upperCode = boothCode.toUpperCase();
+      const booth = boothByCode.get(upperCode);
+      for (const s of list) {
+        let entry = seenSampleIds.get(s.id);
+        if (!entry) {
+          const secIdx = booth ? booth.si : -1;
+          const coverUrl = resolveAllcppImageUrl(s.cover, imgBase);
+          const previewUrls = (s.previews || [])
+            .map((p) => resolveAllcppImageUrl(p, imgBase))
+            .filter(Boolean);
+          entry = {
+            sample: s,
+            booth,
+            boothCodes: Array.isArray(s.booths) && s.booths.length > 0 ? [...s.booths] : [boothCode],
+            section: secIdx >= 0 ? sections[secIdx] : undefined,
+            sectionIndex: secIdx,
+            titleNorm: normalizeQuery(s.title),
+            authorNorm: normalizeQuery(s.author),
+            interNorm: normalizeQuery(s.inter),
+            tagsNorm: (s.tags || []).map(normalizeQuery).filter(Boolean),
+            descNorm: normalizeQuery(s.desc),
+            coverUrl: coverUrl || previewUrls[0] || '',
+            previewUrls,
+          };
+          seenSampleIds.set(s.id, entry);
+          comicSamples.push(entry);
+        } else if (!entry.boothCodes.includes(boothCode)) {
+          entry.boothCodes.push(boothCode);
+        }
+        const arr = comicSamplesByBooth.get(upperCode) || [];
+        if (!arr.includes(entry)) {
+          arr.push(entry);
+          comicSamplesByBooth.set(upperCode, arr);
+        }
+      }
+    }
+  }
+
+  return { sectionNorms, boothNorms, boothByCircle, boothByCode, comicSamples, comicSamplesByBooth };
 }
 
 export function runSearch(
@@ -413,9 +487,53 @@ export function runSearch(
   }
   matchedSections.sort((a, b) => b.score - a.score || b.section.count - a.section.count);
 
-  // 2. Match sampled publications across all sections
+  // 2. Match sampled publications across all sections + official CP33 Original Comic Previews
   const matchedWorks: SearchResults['works'] = [];
   const seenWork = new Set<number>();
+  const comicSampleDirectBooths = new Set<string>();
+  const isComicPreviewIntent =
+    q.includes('原创漫画') || q.includes('抢先看') || q.includes('剧情试阅') || q === '漫画试阅';
+
+  for (const entry of idx.comicSamples) {
+    const b = entry.booth;
+    if (hallFilter !== 'ALL' && b && b.h !== hallFilter) continue;
+    const hitTitle = entry.titleNorm.includes(q);
+    const hitAuthor = entry.authorNorm.includes(q);
+    const hitTag = entry.tagsNorm.some((t) => t.includes(q));
+    const hitInter = entry.interNorm.includes(q);
+    const hitDesc = q.length >= 2 && entry.descNorm.includes(q);
+    const hitSec = entry.sectionIndex >= 0 && (matchedSectionScore.get(entry.sectionIndex) || 0) >= 74;
+
+    if (hitTitle || hitAuthor || hitTag || hitInter || hitDesc || hitSec || isComicPreviewIntent) {
+      seenWork.add(entry.sample.id);
+      if (hitTitle || hitAuthor || hitTag || isComicPreviewIntent) {
+        for (const code of entry.boothCodes) {
+          comicSampleDirectBooths.add(code.toUpperCase());
+        }
+      }
+      if (entry.section) {
+        matchedWorks.push({
+          id: entry.sample.id,
+          name: entry.sample.title,
+          type: `原创漫画 ${entry.previewUrls.length}P`,
+          theme: entry.sample.inter || entry.section.ip,
+          tag: (entry.sample.tags || []).join('|'),
+          circleId: b?.cid || '',
+          sectionIndex: entry.sectionIndex,
+          section: entry.section,
+          booth: b,
+          isComicSample: true,
+          worksId: entry.sample.worksId,
+          author: entry.sample.author,
+          previewCount: entry.previewUrls.length,
+          cover: entry.coverUrl,
+          samplePics: entry.previewUrls,
+          intro: entry.sample.desc,
+        });
+      }
+    }
+  }
+
   for (let i = 0; i < sections.length; i++) {
     const s = sections[i];
     if (hallFilter !== 'ALL' && !s.halls.includes(hallFilter)) continue;
@@ -437,11 +555,16 @@ export function runSearch(
       }
     }
   }
-  // Prioritize direct work-title matches
+  // Prioritize direct work-title/author matches and CP33 Original Comic previews
   matchedWorks.sort((a, b) => {
-    const aDirect = normalizeQuery(a.name).includes(q) ? 1 : 0;
-    const bDirect = normalizeQuery(b.name).includes(q) ? 1 : 0;
+    const aDirect =
+      normalizeQuery(a.name).includes(q) || (a.author && normalizeQuery(a.author).includes(q)) ? 1 : 0;
+    const bDirect =
+      normalizeQuery(b.name).includes(q) || (b.author && normalizeQuery(b.author).includes(q)) ? 1 : 0;
     if (aDirect !== bDirect) return bDirect - aDirect;
+    const aComic = a.isComicSample ? 1 : 0;
+    const bComic = b.isComicSample ? 1 : 0;
+    if (aComic !== bComic) return bComic - aComic;
     return b.section.count - a.section.count;
   });
 
@@ -483,6 +606,9 @@ export function runSearch(
     } else if (bn.circle && bn.circle.includes(q)) {
       score = 88;
       reason = '社团名匹配';
+    } else if (comicSampleDirectBooths.has(b.c.toUpperCase())) {
+      score = 84;
+      reason = '原创漫画剧情试阅匹配';
     } else if ((matchedSectionScore.get(b.si) || 0) >= 66) {
       score = (matchedSectionScore.get(b.si) || 0) * 0.6;
       reason = '所属 IP 专区匹配';

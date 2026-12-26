@@ -1,4 +1,5 @@
 import type { Cp33SampleWork, LiveWork } from '../types';
+import { resolveAllcppImageUrl } from './imageUrl';
 
 export type WorksScope = 'cp33' | 'all';
 
@@ -129,32 +130,34 @@ export function mergeSampleWorksIntoList(
   });
 
   for (const s of samples) {
+    const resolvedCover = resolveAllcppImageUrl(s.cover);
+    const resolvedPreviews = (s.previews || []).map((p) => resolveAllcppImageUrl(p)).filter(Boolean);
     const existing = byId.get(s.id);
     if (existing) {
       existing.confirmedCp33 = true;
-      if (!existing.cover && s.cover) existing.cover = s.cover;
-      if (s.previews.length > 0) {
-        const mergedPics = Array.from(new Set([...(existing.samplePics || []), ...s.previews]));
+      if (s.worksId && !existing.worksId) existing.worksId = s.worksId;
+      if (!existing.cover && resolvedCover) existing.cover = resolvedCover;
+      if (resolvedPreviews.length > 0) {
+        const mergedPics = Array.from(new Set([...(existing.samplePics || []), ...resolvedPreviews]));
         existing.samplePics = mergedPics;
       }
-      if (s.wannaBuy > 0) existing.wannaBuy = s.wannaBuy;
       if (!existing.intro && s.desc) existing.intro = s.desc;
     } else {
       const created: LiveWork = {
         id: s.id,
+        worksId: s.worksId,
         name: s.title,
-        type: 'CP33官方试阅',
+        type: 'CP33原创漫画抢先看',
         theme: s.inter || '',
         tags: s.tags,
         intro: s.desc,
-        cover: s.cover || s.previews[0] || '',
+        cover: resolvedCover || resolvedPreviews[0] || '',
         saleStatus: 3,
         authors: s.author ? [s.author] : [],
         cppUrl: `https://www.allcpp.cn/d/${s.id}.do`,
         confirmedCp33: true,
         source: 'sample',
-        samplePics: s.previews,
-        wannaBuy: s.wannaBuy,
+        samplePics: resolvedPreviews,
       };
       out.unshift(created);
       byId.set(s.id, created);

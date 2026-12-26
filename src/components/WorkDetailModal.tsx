@@ -770,6 +770,20 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                 </div>
               )}
 
+              {work?.worksId ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={`https://cp.allcpp.cn/comic/${work.worksId}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-cyan-300 bg-cyan-50 px-2.5 py-1 text-[11px] font-bold text-cyan-800 hover:bg-cyan-100 dark:border-cyan-500/40 dark:bg-cyan-500/15 dark:text-cyan-200"
+                  >
+                    去 ALLCPP 看原漫连载页
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+              ) : null}
+
               <div className="space-y-1">
                 <div className="text-xs font-bold text-slate-900 dark:text-slate-100">刊物 / 制品介绍</div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-200">
