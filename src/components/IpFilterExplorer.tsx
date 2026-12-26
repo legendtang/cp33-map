@@ -18,6 +18,7 @@ import {
   type IpGroup,
 } from '../lib/ipCatalog';
 import { HALL_BY_KEY, translateBoothCode } from '../lib/venue';
+import { matchBoothCodesDirect } from '../lib/jargon';
 
 interface IpFilterExplorerProps {
   catalog: IpGroup[];
@@ -90,6 +91,12 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
   const visibleCatalog = useMemo(
     () => filterIpCatalog(catalog, { category, hall: hallFilter, filterText, sortBy }),
     [catalog, category, hallFilter, filterText, sortBy]
+  );
+
+  // If user types a booth code (e.g. "k16", "二馆k16", "捌辛78") directly in the IP filter box, surface direct booth hits
+  const directBoothHits = useMemo(
+    () => (filterText.trim() ? matchBoothCodesDirect(filterText, booths, sections, hallFilter, 20) : []),
+    [filterText, booths, sections, hallFilter]
   );
 
   // Compute all booths matching currently selected IPs + sub-sections (+ hallFilter)
@@ -218,7 +225,7 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
             type="text"
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
-            placeholder={`在全部 ${catalog.length} 个 IP 中快速过滤（支持人话/黑话/角色）...`}
+            placeholder={`搜全部 ${catalog.length} 个 IP 或摊位号（如 k16、二馆k16、银魂）...`}
             className="w-full rounded-xl border border-slate-300 bg-white pl-9 pr-8 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 dark:placeholder:text-slate-500"
           />
           {filterText && (
@@ -355,11 +362,67 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
         </div>
       ) : (
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-            <span>
-              当前显示 <b className="text-slate-800 dark:text-slate-100">{visibleCatalog.length}</b> 个 IP（支持多选勾选联合筛摊位）
-            </span>
-          </div>
+          {directBoothHits.length > 0 && (
+            <div className="space-y-1.5 rounded-xl border border-rose-200 bg-rose-50/50 p-2.5 dark:border-rose-500/30 dark:bg-rose-950/20">
+              <div className="flex items-center justify-between text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                <span>直达匹配摊位（共 {directBoothHits.length} 摊 · 点击直达精图）</span>
+              </div>
+              <div className="space-y-1.5">
+                {directBoothHits.map(({ booth, section, matchedReason }) => {
+                  const added = routeBoothSet.has(booth.c);
+                  return (
+                    <div
+                      key={booth.c}
+                      className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-2 shadow-xs hover:border-sky-400 transition dark:border-slate-700/80 dark:bg-slate-800/85"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onLocateBooth(booth)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="rounded bg-rose-100 px-1.5 py-0.5 text-xs font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                            {booth.c}
+                          </span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                            {HALL_BY_KEY[booth.h].shortLabel}
+                          </span>
+                          <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                            {booth.sn || booth.cn || booth.c}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-sky-700 dark:text-sky-300/90 truncate">
+                          {section?.ip || '未分类'} · {matchedReason}
+                        </div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          {translateBoothCode(booth.c, booth.h)}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onToggleBoothInRoute(booth)}
+                        className={`shrink-0 rounded-lg px-2 py-1.5 text-[11px] font-bold transition ${
+                          added
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/40'
+                            : 'bg-slate-100 text-slate-700 hover:bg-sky-600 hover:text-white dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-sky-500 dark:hover:text-slate-950'
+                        }`}
+                      >
+                        {added ? '已在路线' : '+路线'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {visibleCatalog.length > 0 && (
+            <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+              <span>
+                当前显示 <b className="text-slate-800 dark:text-slate-100">{visibleCatalog.length}</b> 个 IP（支持多选勾选联合筛摊位）
+              </span>
+            </div>
+          )}
 
           {visibleCatalog.map((group) => {
             const isChecked = selectedIpIds.has(group.id);
@@ -603,9 +666,9 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
             );
           })}
 
-          {visibleCatalog.length === 0 && (
+          {visibleCatalog.length === 0 && directBoothHits.length === 0 && (
             <div className="rounded-xl border border-slate-200 bg-white p-5 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-400">
-              当前分类/展馆下没有匹配的 IP，试试切回「全馆」或「全部」分类。
+              当前分类/展馆下没有匹配的 IP 或摊位号，试试切回「全馆」或「全部」分类。
             </div>
           )}
         </div>

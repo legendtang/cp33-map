@@ -76,7 +76,7 @@ export const GENERAL_JARGON: JargonTerm[] = [
   },
 ];
 
-const ARABIC_TO_HALL: Record<string, HallKey> = {
+const HALL_ALIAS_TO_KEY: Record<string, HallKey> = {
   '1': '壹',
   '2': '贰',
   '3': '叁',
@@ -84,7 +84,33 @@ const ARABIC_TO_HALL: Record<string, HallKey> = {
   '5': '伍',
   '6': '陆',
   '8': '捌',
+  一: '壹',
+  二: '贰',
+  三: '叁',
+  四: '肆',
+  五: '伍',
+  六: '陆',
+  八: '捌',
+  壹: '壹',
+  贰: '贰',
+  叁: '叁',
+  肆: '肆',
+  伍: '伍',
+  陆: '陆',
+  捌: '捌',
 };
+
+const HALL_SORT_ORDER: Record<HallKey, number> = {
+  壹: 1,
+  贰: 2,
+  叁: 3,
+  肆: 4,
+  伍: 5,
+  陆: 6,
+  捌: 8,
+};
+
+const LEADING_HALL_RE = /^[壹贰叁肆伍陆捌]/;
 
 export function normalizeQuery(q: string): string {
   return q
@@ -94,19 +120,86 @@ export function normalizeQuery(q: string): string {
     .replace(/[\s·•・:：\-_/（）()【】\[\]《》「」!！?？]+/g, '');
 }
 
-/** Convert user-friendly booth code like "8馆辛78" or "8h辛78" or "1a01" -> normalized "捌辛78" / "壹a01" */
+/** Strip leading zeros after non-digits so "创1" matches "创001" and "k01" matches "k1" */
+function compactDigits(norm: string): string {
+  return norm.replace(/(\D)0+(\d)/g, '$1$2');
+}
+
+/** Convert user-friendly booth code like "二馆k16", "2.1H K16", "8馆辛78", "1a01" -> normalized "贰k16" / "捌辛78" / "壹a01" */
 export function expandUserBoothQuery(raw: string): string[] {
-  const base = normalizeQuery(raw);
+  const cleaned = raw.normalize('NFKC').trim();
+  const base = normalizeQuery(cleaned);
   if (!base) return [];
   const out = new Set<string>([base]);
-  const m = raw.trim().match(/^([1234568])(?:\.1)?(?:馆|号馆|h|H)?\s*([A-Za-z甲乙丙丁戊己庚辛壬癸]+)?\s*(\d+)?$/);
+  const m = cleaned.match(
+    /^([1234568一二三四五六八壹贰叁肆伍陆捌])(?:\.1)?(?:号?馆|h|H)?[\s\-_·:：]*([A-Za-z甲乙丙丁戊己庚辛壬癸创游]+)?[\s\-_]*(\d+[A-Za-z]?)?$/
+  );
   if (m) {
-    const hall = ARABIC_TO_HALL[m[1]];
+    const hall = HALL_ALIAS_TO_KEY[m[1]];
     if (hall) {
-      out.add(normalizeQuery(`${hall}${m[2] || ''}${m[3] || ''}`));
+      const rest = `${m[2] || ''}${m[3] || ''}`;
+      if (rest) {
+        out.add(normalizeQuery(`${hall}${rest}`));
+      }
     }
   }
   return Array.from(out);
+}
+
+/** Match booth codes directly (supports hall-less codes like "k16"/"辛78", Chinese hall names like "二馆k16", and zero-stripped codes like "创1") */
+export function matchBoothCodesDirect(
+  rawQuery: string,
+  booths: CompactBooth[],
+  sections: SectionInfo[],
+  hallFilter: HallKey | 'ALL' = 'ALL',
+  limit = 20
+): Array<{ booth: CompactBooth; section: SectionInfo; score: number; matchedReason: string }> {
+  const boothQueries = expandUserBoothQuery(rawQuery);
+  if (boothQueries.length === 0) return [];
+  const compactQueries = boothQueries.map(compactDigits);
+  const looksLikeBoothQuery = boothQueries.some((bq) => /\d/.test(bq) || LEADING_HALL_RE.test(bq));
+  if (!looksLikeBoothQuery) return [];
+
+  const hits: Array<{ booth: CompactBooth; section: SectionInfo; score: number; matchedReason: string }> = [];
+  for (let i = 0; i < booths.length; i++) {
+    const b = booths[i];
+    if (hallFilter !== 'ALL' && b.h !== hallFilter) continue;
+    const code = normalizeQuery(b.c);
+    const localCode = code.replace(LEADING_HALL_RE, '');
+    const codeCompact = compactDigits(code);
+    const localCompact = compactDigits(localCode);
+
+    let score = 0;
+    let reason = '';
+    if (boothQueries.some((bq) => code === bq) || compactQueries.some((cq) => codeCompact === cq)) {
+      score = 155;
+      reason = '精确摊位号';
+    } else if (
+      localCode &&
+      (boothQueries.some((bq) => localCode === bq) || compactQueries.some((cq) => localCompact === cq))
+    ) {
+      score = 145;
+      reason = '精确摊号（跨馆匹配）';
+    } else if (boothQueries.some((bq) => bq.length >= 2 && code.startsWith(bq))) {
+      score = 120;
+      reason = '摊位号前缀匹配';
+    } else if (localCode && boothQueries.some((bq) => bq.length >= 2 && /\d/.test(bq) && localCode.startsWith(bq))) {
+      score = 112;
+      reason = '摊号前缀（跨馆匹配）';
+    }
+
+    if (score > 0) {
+      hits.push({ booth: b, section: sections[b.si], score, matchedReason: reason });
+    }
+  }
+
+  hits.sort(
+    (a, b) =>
+      b.score - a.score ||
+      HALL_SORT_ORDER[a.booth.h] - HALL_SORT_ORDER[b.booth.h] ||
+      a.booth.c.localeCompare(b.booth.c, 'zh-CN', { numeric: true })
+  );
+  return hits.slice(0, limit);
 }
 
 export interface SearchResults {
@@ -139,6 +232,9 @@ export interface SearchIndex {
   }>;
   boothNorms: Array<{
     code: string;
+    localCode: string;
+    codeCompact: string;
+    localCompact: string;
     shop: string;
     circle: string;
   }>;
@@ -169,8 +265,13 @@ export function buildSearchIndex(sections: SectionInfo[], booths: CompactBooth[]
       boothByCircle.set(b.cid, b);
     }
     boothByCode.set(b.c.toUpperCase(), b);
+    const code = normalizeQuery(b.c);
+    const localCode = code.replace(LEADING_HALL_RE, '');
     return {
-      code: normalizeQuery(b.c),
+      code,
+      localCode,
+      codeCompact: compactDigits(code),
+      localCompact: compactDigits(localCode),
       shop: normalizeQuery(b.sn),
       circle: normalizeQuery(b.cn),
     };
@@ -271,7 +372,8 @@ export function runSearch(
     return b.section.count - a.section.count;
   });
 
-  // 3. Match individual booths (booth code, shop name, circle name, or top section match)
+  // 3. Match individual booths (booth code with or without hall prefix, shop name, circle name, or top section match)
+  const compactBoothQueries = boothQueries.map(compactDigits);
   const matchedBooths: SearchResults['booths'] = [];
   for (let i = 0; i < booths.length; i++) {
     const b = booths[i];
@@ -280,12 +382,28 @@ export function runSearch(
     let score = 0;
     let reason = '';
 
-    if (boothQueries.some((bq) => bn.code === bq)) {
-      score = 150;
+    if (
+      boothQueries.some((bq) => bn.code === bq) ||
+      compactBoothQueries.some((cq) => bn.codeCompact === cq)
+    ) {
+      score = 155;
       reason = '精确摊位号';
-    } else if (boothQueries.some((bq) => bn.code.startsWith(bq))) {
-      score = 115;
+    } else if (
+      bn.localCode &&
+      (boothQueries.some((bq) => bn.localCode === bq) ||
+        compactBoothQueries.some((cq) => bn.localCompact === cq))
+    ) {
+      score = 145;
+      reason = '精确摊号（跨馆匹配）';
+    } else if (boothQueries.some((bq) => bq.length >= 2 && bn.code.startsWith(bq))) {
+      score = 120;
       reason = '摊位号前缀匹配';
+    } else if (
+      bn.localCode &&
+      boothQueries.some((bq) => bq.length >= 2 && /\d/.test(bq) && bn.localCode.startsWith(bq))
+    ) {
+      score = 112;
+      reason = '摊号前缀（跨馆匹配）';
     } else if (bn.shop && bn.shop.includes(q)) {
       score = 98;
       reason = '摊名匹配';
@@ -306,7 +424,12 @@ export function runSearch(
       });
     }
   }
-  matchedBooths.sort((a, b) => b.score - a.score || a.booth.c.localeCompare(b.booth.c, 'zh-CN'));
+  matchedBooths.sort(
+    (a, b) =>
+      b.score - a.score ||
+      HALL_SORT_ORDER[a.booth.h] - HALL_SORT_ORDER[b.booth.h] ||
+      a.booth.c.localeCompare(b.booth.c, 'zh-CN', { numeric: true })
+  );
 
   return {
     sections: matchedSections.slice(0, 40),
