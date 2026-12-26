@@ -36,7 +36,7 @@ import { buildSearchIndex, QUICK_IP_CHIPS, runSearch } from './lib/jargon';
 import { buildIpCatalog, type IpGroup } from './lib/ipCatalog';
 import { HALL_BY_KEY, translateBoothCode } from './lib/venue';
 import { planRoute } from './lib/routing';
-import { decodePlanHash } from './lib/planSync';
+import { decodePlanHash, parseBackupInput, type DecodedPlan } from './lib/planSync';
 import { useTheme } from './lib/theme';
 import { CloverMap } from './components/CloverMap';
 import { HallCanvasMap } from './components/HallCanvasMap';
@@ -213,40 +213,98 @@ export default function App() {
 
   const searchIndex = useMemo(() => buildSearchIndex(sections, booths), [sections, booths]);
   const ipCatalog = useMemo(() => buildIpCatalog(sections, booths), [sections, booths]);
+  const validIpIdSet = useMemo(() => new Set(ipCatalog.map((g) => g.id)), [ipCatalog]);
 
-  // Auto-import cross-device #plan=... sync link once dataset finishes loading
+  const applyImportedPlan = (
+    imported: DecodedPlan,
+    mode: 'merge' | 'replace',
+    sourceLabel = '备份数据'
+  ) => {
+    setEntryMode(imported.entryMode);
+
+    if (mode === 'replace') {
+      setRouteStops(imported.stops);
+      setSelectedIpIds(new Set(imported.selectedIpIds));
+      setSelectedSectionIndices(new Set(imported.selectedSectionIndices));
+    } else {
+      if (imported.stops.length > 0) {
+        setRouteStops((prev) => {
+          const byCode = new Map(prev.map((s) => [s.boothCode, s]));
+          for (const incoming of imported.stops) {
+            const existing = byCode.get(incoming.boothCode);
+            if (existing) {
+              const mergedWorks = Array.from(
+                new Set([...(existing.wantedWorks || []), ...(incoming.wantedWorks || [])])
+              );
+              byCode.set(incoming.boothCode, {
+                ...existing,
+                done: existing.done || incoming.done,
+                ...(mergedWorks.length > 0 ? { wantedWorks: mergedWorks } : {}),
+              });
+            } else {
+              byCode.set(incoming.boothCode, incoming);
+            }
+          }
+          return Array.from(byCode.values());
+        });
+      }
+      if (imported.selectedIpIds.length > 0) {
+        setSelectedIpIds((prev) => {
+          const next = new Set(prev);
+          for (const id of imported.selectedIpIds) next.add(id);
+          return next;
+        });
+      }
+      if (imported.selectedSectionIndices.length > 0) {
+        setSelectedSectionIndices((prev) => {
+          const next = new Set(prev);
+          for (const idx of imported.selectedSectionIndices) next.add(idx);
+          return next;
+        });
+      }
+    }
+
+    const parts: string[] = [];
+    if (imported.stops.length > 0) parts.push(`${imported.stops.length} 个逛展摊位`);
+    const favCount = imported.selectedIpIds.length + imported.selectedSectionIndices.length;
+    if (favCount > 0) parts.push(`${favCount} 项 IP/专区收藏`);
+    const skipNote = imported.skippedBooths > 0 ? `（跳过 ${imported.skippedBooths} 条无效摊号）` : '';
+    const actionLabel = mode === 'replace' ? '覆盖还原' : '合并导入';
+    setSyncNotice(
+      `已从${sourceLabel}${actionLabel}${parts.length > 0 ? parts.join('、') : '配置'}，并自动保存到本机！${skipNote}`
+    );
+  };
+
+  // Auto-import cross-device #plan=... sync link on initial load AND live hashchange
   useEffect(() => {
     if (loading || sections.length === 0 || booths.length === 0) return;
-    if (!window.location.hash.startsWith('#plan=')) return;
-    const imported = decodePlanHash(window.location.hash, searchIndex.boothByCode, sections);
-    if (imported && imported.stops.length > 0) {
-      setEntryMode(imported.entryMode);
-      setRouteStops((prev) => {
-        const byCode = new Map(prev.map((s) => [s.boothCode, s]));
-        for (const incoming of imported.stops) {
-          const existing = byCode.get(incoming.boothCode);
-          if (existing) {
-            const mergedWorks = Array.from(
-              new Set([...(existing.wantedWorks || []), ...(incoming.wantedWorks || [])])
-            );
-            byCode.set(incoming.boothCode, {
-              ...existing,
-              done: existing.done || incoming.done,
-              ...(mergedWorks.length > 0 ? { wantedWorks: mergedWorks } : {}),
-            });
-          } else {
-            byCode.set(incoming.boothCode, incoming);
-          }
-        }
-        return Array.from(byCode.values());
-      });
-      setTab('route');
-      setSidebarOpen(true);
-      setMobilePane('panel');
-      setSyncNotice(`已从同步链接导入 ${imported.stops.length} 个逛展摊位，并自动保存到本机！`);
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    }
-  }, [loading, sections, booths, searchIndex.boothByCode]);
+
+    const tryImportCurrentHash = () => {
+      if (!window.location.hash.startsWith('#plan=')) return;
+      const imported = decodePlanHash(
+        window.location.hash,
+        searchIndex.boothByCode,
+        sections,
+        validIpIdSet
+      );
+      if (
+        imported &&
+        (imported.stops.length > 0 ||
+          imported.selectedIpIds.length > 0 ||
+          imported.selectedSectionIndices.length > 0)
+      ) {
+        applyImportedPlan(imported, 'merge', '同步链接');
+        setTab(imported.stops.length > 0 ? 'route' : 'ips');
+        setSidebarOpen(true);
+        setMobilePane('panel');
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    };
+
+    tryImportCurrentHash();
+    window.addEventListener('hashchange', tryImportCurrentHash);
+    return () => window.removeEventListener('hashchange', tryImportCurrentHash);
+  }, [loading, sections, booths, searchIndex.boothByCode, validIpIdSet]);
 
   const searchResults = useMemo(
     () => runSearch(query, sections, booths, searchIndex, hallFilter),
@@ -1119,6 +1177,8 @@ export default function App() {
               <RoutePanel
                 entryMode={entryMode}
                 plannedRoute={plannedRoute}
+                selectedIpIds={selectedIpIds}
+                selectedSectionIndices={selectedSectionIndices}
                 onChangeEntryMode={setEntryMode}
                 onToggleDone={(id) =>
                   setRouteStops((prev) =>
@@ -1137,6 +1197,12 @@ export default function App() {
                   setActiveHall(null);
                   setMobilePane('map');
                 }}
+                onParseImport={(text) =>
+                  parseBackupInput(text, searchIndex.boothByCode, sections, validIpIdSet)
+                }
+                onApplyImport={(data, mode, sourceLabel) =>
+                  applyImportedPlan(data, mode, sourceLabel)
+                }
               />
             )}
 

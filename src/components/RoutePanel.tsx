@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Circle,
   Copy,
+  Download,
+  FileJson,
   Footprints,
   MapPin,
   Navigation,
@@ -12,39 +14,70 @@ import {
   Sparkles,
   Train,
   Trash2,
+  Upload,
+  X,
 } from 'lucide-react';
 import type { EntryTicketMode, PlannedRoute, RouteStop } from '../types';
 import { ENTRY_PRESETS, EXIT_TO_HONGQIAO, HALL_BY_KEY, translateBoothCode } from '../lib/venue';
-import { encodePlanHash } from '../lib/planSync';
+import {
+  buildBackupFilename,
+  encodePlanHash,
+  exportBackupJson,
+  type DecodedPlan,
+  type ParseImportResult,
+} from '../lib/planSync';
 
 interface RoutePanelProps {
   entryMode: EntryTicketMode;
   plannedRoute: PlannedRoute;
+  selectedIpIds: Set<string>;
+  selectedSectionIndices: Set<number>;
   onChangeEntryMode: (mode: EntryTicketMode) => void;
   onToggleDone: (stopId: string) => void;
   onRemoveStop: (stopId: string) => void;
   onClearAll: () => void;
   onLocateStop: (stop: RouteStop) => void;
   onShowOverview: () => void;
+  onParseImport: (rawText: string) => ParseImportResult;
+  onApplyImport: (data: DecodedPlan, mode: 'merge' | 'replace', sourceLabel?: string) => void;
 }
 
 export const RoutePanel: React.FC<RoutePanelProps> = ({
   entryMode,
   plannedRoute,
+  selectedIpIds,
+  selectedSectionIndices,
   onChangeEntryMode,
   onToggleDone,
   onRemoveStop,
   onClearAll,
   onLocateStop,
   onShowOverview,
+  onParseImport,
+  onApplyImport,
 }) => {
   const [showHubIn, setShowHubIn] = useState(true);
   const [showHubOut, setShowHubOut] = useState(false);
   const [copied, setCopied] = useState(false);
   const [syncCopied, setSyncCopied] = useState(false);
+  const [jsonExported, setJsonExported] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState('');
+  const [importFileError, setImportFileError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const entry = ENTRY_PRESETS[entryMode];
   const modes: EntryTicketMode[] = ['regular', 'vip', 'coser'];
+  const favCount = selectedIpIds.size + selectedSectionIndices.size;
+  const wantedWorkCount = useMemo(
+    () => plannedRoute.orderedStops.reduce((acc, s) => acc + (s.wantedWorks?.length || 0), 0),
+    [plannedRoute.orderedStops]
+  );
+  const hasExportableData = plannedRoute.orderedStops.length > 0 || favCount > 0;
+  const parsedImport = useMemo(
+    () => (importText.trim() ? onParseImport(importText) : null),
+    [importText, onParseImport]
+  );
 
   const copyTextWithFallback = (text: string, onSuccess: () => void) => {
     const fallback = () => {
@@ -69,12 +102,67 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
   };
 
   const copySyncLink = () => {
-    const hash = encodePlanHash(entryMode, plannedRoute.orderedStops);
+    if (!hasExportableData) return;
+    const hash = encodePlanHash(
+      entryMode,
+      plannedRoute.orderedStops,
+      selectedIpIds,
+      selectedSectionIndices
+    );
     const url = `${window.location.origin}${window.location.pathname}${hash}`;
     copyTextWithFallback(url, () => {
       setSyncCopied(true);
       setTimeout(() => setSyncCopied(false), 2400);
     });
+  };
+
+  const downloadBackupJson = () => {
+    if (!hasExportableData) return;
+    const jsonStr = exportBackupJson({
+      entryMode,
+      stops: plannedRoute.orderedStops,
+      selectedIpIds,
+      selectedSectionIndices,
+    });
+    const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = buildBackupFilename();
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setJsonExported(true);
+    setTimeout(() => setJsonExported(false), 2200);
+  };
+
+  const handleImportFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setImportFileError('文件超过 2MB，请确认选择的是 CP33 导出的 JSON 备份文件。');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setImportFileError(null);
+      setImportText(String(reader.result || ''));
+    };
+    reader.onerror = () => {
+      setImportFileError('读取文件失败，请重试或直接粘贴文件内容。');
+    };
+    reader.readAsText(file, 'utf-8');
+  };
+
+  const confirmImport = (mode: 'merge' | 'replace') => {
+    if (!parsedImport || !parsedImport.ok) return;
+    const sourceLabel = parsedImport.source === 'json' ? 'JSON 备份' : '同步链接/口令';
+    onApplyImport(parsedImport.data, mode, sourceLabel);
+    setImportText('');
+    setImportFileError(null);
+    setImportOpen(false);
   };
 
   const copyPlanText = () => {
@@ -200,22 +288,13 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
 
       {/* Step 2: Optimized Multi-Stop Route */}
       <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5 shadow-xs dark:border-slate-800 dark:bg-slate-800/60">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
             <Navigation className="h-4 w-4 text-sky-600 dark:text-sky-400" />
             场内最优排线（已自动顺路排序）
           </div>
           {plannedRoute.orderedStops.length > 0 && (
             <div className="flex items-center gap-1 flex-wrap justify-end">
-              <button
-                type="button"
-                onClick={copySyncLink}
-                className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] font-bold text-sky-800 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200"
-                title="生成同步链接发到手机或 iPad，点开自动导入并保存清单"
-              >
-                <Share2 className="h-3 w-3" />
-                {syncCopied ? '已复制链接' : '同步手机'}
-              </button>
               <button
                 type="button"
                 onClick={copyPlanText}
@@ -232,6 +311,166 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
                 <Trash2 className="h-3 w-3" />
                 清空
               </button>
+            </div>
+          )}
+        </div>
+
+        {/* Cross-Device Sync & JSON Backup Export / Import (always accessible even when empty) */}
+        <div className="rounded-lg border border-slate-200 bg-slate-50/90 p-2.5 space-y-2 dark:border-slate-700/80 dark:bg-slate-900/60">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+              跨设备同步 / 备份导入导出
+            </div>
+            <span className="text-[10px] text-slate-500 dark:text-slate-400">
+              {hasExportableData
+                ? `${plannedRoute.orderedStops.length} 摊${wantedWorkCount > 0 ? ` · ${wantedWorkCount} 本想买` : ''}${favCount > 0 ? ` · ${favCount} 项 IP 收藏` : ''}`
+                : '本机空清单可直接导入'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              disabled={!hasExportableData}
+              onClick={copySyncLink}
+              className="inline-flex items-center justify-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2 py-1.5 text-[11px] font-bold text-sky-800 hover:bg-sky-100 disabled:opacity-40 disabled:cursor-not-allowed dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200"
+              title="复制带 #plan= 的同步链接（含路线、想买刊物、打卡和勾选 IP），发到手机/iPad 打开自动导入"
+            >
+              <Share2 className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{syncCopied ? '已复制链接' : '同步链接'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!hasExportableData}
+              onClick={downloadBackupJson}
+              className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700 hover:border-sky-500 hover:text-sky-700 disabled:opacity-40 disabled:cursor-not-allowed dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              title="下载 JSON 备份文件（含逛摊路线、想买刊物、打卡状态、票种与已勾选 IP 收藏）"
+            >
+              <Download className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{jsonExported ? '已下载' : '导出 JSON'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setImportOpen((v) => !v);
+                setImportFileError(null);
+              }}
+              className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-bold transition ${
+                importOpen
+                  ? 'border-emerald-500 bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950'
+                  : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200'
+              }`}
+              title="从 JSON 备份文件或粘贴的同步链接/口令导入路线与 IP 收藏"
+            >
+              <Upload className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{importOpen ? '收起导入' : '导入数据'}</span>
+            </button>
+          </div>
+
+          {importOpen && (
+            <div className="rounded-lg border border-emerald-200 bg-white p-2.5 space-y-2 dark:border-emerald-500/30 dark:bg-slate-900">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                  选择 JSON 文件，或粘贴同步链接 / 备份内容
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportOpen(false);
+                    setImportText('');
+                    setImportFileError(null);
+                  }}
+                  className="rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  aria-label="关闭导入面板"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json,text/plain"
+                onChange={handleImportFileChange}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-sky-400 bg-sky-50/70 py-2 text-[11px] font-bold text-sky-800 hover:bg-sky-100 dark:border-sky-500/50 dark:bg-sky-950/30 dark:text-sky-200"
+              >
+                <FileJson className="h-3.5 w-3.5" />
+                选择本机 .json 备份文件
+              </button>
+
+              <textarea
+                value={importText}
+                onChange={(e) => {
+                  setImportFileError(null);
+                  setImportText(e.target.value);
+                }}
+                rows={3}
+                placeholder="也可以直接粘贴「同步链接」（https://.../#plan=...）、同步口令，或 JSON 备份文本"
+                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-[11px] text-slate-900 placeholder-slate-400 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              />
+
+              {importFileError && (
+                <div className="rounded-md bg-rose-50 border border-rose-200 px-2 py-1.5 text-[11px] text-rose-700 dark:bg-rose-950/40 dark:border-rose-500/30 dark:text-rose-300">
+                  {importFileError}
+                </div>
+              )}
+
+              {parsedImport && !parsedImport.ok && (
+                <div className="rounded-md bg-rose-50 border border-rose-200 px-2 py-1.5 text-[11px] text-rose-700 dark:bg-rose-950/40 dark:border-rose-500/30 dark:text-rose-300">
+                  {parsedImport.error}
+                </div>
+              )}
+
+              {parsedImport && parsedImport.ok && (
+                <div className="space-y-2">
+                  <div className="rounded-md bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-[11px] text-emerald-900 dark:bg-emerald-950/40 dark:border-emerald-500/30 dark:text-emerald-200">
+                    解析成功（{parsedImport.source === 'json' ? 'JSON 备份' : '同步链接'}）：
+                    <strong>{parsedImport.data.stops.length} 个摊位</strong>
+                    {parsedImport.data.stops.reduce((n, s) => n + (s.wantedWorks?.length || 0), 0) > 0 && (
+                      <>
+                        {' · '}
+                        <strong>
+                          {parsedImport.data.stops.reduce((n, s) => n + (s.wantedWorks?.length || 0), 0)} 本想买
+                        </strong>
+                      </>
+                    )}
+                    {parsedImport.data.selectedIpIds.length + parsedImport.data.selectedSectionIndices.length > 0 && (
+                      <>
+                        {' · '}
+                        <strong>
+                          {parsedImport.data.selectedIpIds.length + parsedImport.data.selectedSectionIndices.length} 项 IP 收藏
+                        </strong>
+                      </>
+                    )}
+                    {` · 票种：${ENTRY_PRESETS[parsedImport.data.entryMode].title}`}
+                    {parsedImport.data.skippedBooths > 0 && `（跳过 ${parsedImport.data.skippedBooths} 条无效摊号）`}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => confirmImport('merge')}
+                      className="rounded-lg bg-emerald-600 px-2.5 py-2 text-[11px] font-bold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950"
+                    >
+                      合并导入（保留已有）
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => confirmImport('replace')}
+                      className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2 text-[11px] font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+                    >
+                      覆盖还原（以此为准）
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -360,7 +599,7 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
               })}
             </div>
             <p className="text-[10px] text-slate-400 dark:text-slate-500 leading-relaxed pt-1">
-              所有路线、已记刊物、打卡进度与 IP 筛选均自动持久化保存在当前浏览器；换设备看请点右上「同步手机」发链接一键导入。
+              所有路线、已记刊物、打卡进度与勾选 IP 收藏均自动持久化保存在当前浏览器；跨设备可用上方「同步链接」一键直达，或用「导出 JSON / 导入数据」随时备份还原。
             </p>
           </>
         )}
