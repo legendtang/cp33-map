@@ -67,6 +67,7 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
   const [syncCopied, setSyncCopied] = useState(false);
   const [jsonExported, setJsonExported] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [confirmingClear, setConfirmingClear] = useState(false);
   const [importText, setImportText] = useState('');
   const [importFileError, setImportFileError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -317,14 +318,37 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
                 <Copy className="h-3 w-3" />
                 {copied ? '已复制' : '复制文字'}
               </button>
-              <button
-                type="button"
-                onClick={onClearAll}
-                className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-300"
-              >
-                <Trash2 className="h-3 w-3" />
-                清空
-              </button>
+              {confirmingClear ? (
+                <div className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-1.5 py-0.5 text-[11px] dark:border-rose-500/40 dark:bg-rose-950/50">
+                  <span className="font-bold text-rose-700 dark:text-rose-200">清空全部？</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmingClear(false);
+                      onClearAll();
+                    }}
+                    className="rounded bg-rose-600 px-1.5 py-0.5 font-bold text-white hover:bg-rose-700"
+                  >
+                    确认
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingClear(false)}
+                    className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                  >
+                    取消
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmingClear(true)}
+                  className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-300"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  清空
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -560,10 +584,31 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
                             {idx + 1}
                           </span>
                           <span className="font-black text-xs text-rose-700 dark:text-rose-300">{stop.boothCode}</span>
-                          <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {stop.status === 'soldout' && (
+                            <span className="rounded bg-slate-700 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                              已切
+                            </span>
+                          )}
+                          <span
+                            className={`text-xs font-bold truncate ${
+                              stop.status === 'soldout'
+                                ? 'line-through text-slate-400 dark:text-slate-500'
+                                : 'text-slate-900 dark:text-white'
+                            }`}
+                          >
                             {stop.shopName || stop.circleName || stop.ip}
                           </span>
+                          {typeof stop.budgetYuan === 'number' && stop.budgetYuan > 0 && (
+                            <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                              ¥{stop.budgetYuan}
+                            </span>
+                          )}
                         </div>
+                        {stop.note && (
+                          <div className="mt-0.5 text-[10px] text-amber-800 dark:text-amber-300 truncate">
+                            备：{stop.note}
+                          </div>
+                        )}
                         <div className="mt-0.5 text-[11px] text-sky-700 dark:text-sky-300/90 truncate">
                           {stop.ip} · {stop.sectionPlain}
                         </div>

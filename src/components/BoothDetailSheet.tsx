@@ -23,13 +23,18 @@ import {
 import type { ActivityItem, CompactBooth, LiveWork, SectionInfo } from '../types';
 import { HALL_BY_KEY, translateBoothCode } from '../lib/venue';
 import { isSyntheticSectionRaw } from '../lib/ipCatalog';
-import { fetchCircleWorks, getCachedCircleWorks } from '../lib/circleWorksCache';
+import {
+  fetchCircleWorks,
+  fetchMoreCircleWorks,
+  getCachedCircleWorks,
+} from '../lib/circleWorksCache';
 import {
   compareWorksByHeatThenNewest,
   formatHeatCount,
   getCachedWorkHeat,
   requestWorkHeats,
 } from '../lib/workHeatCache';
+import { getWorkFreshnessBadge, isCp33RecentWork } from '../lib/workFreshness';
 import { optimizeCoverThumb } from '../lib/imageUrl';
 import { WorkDetailModal } from './WorkDetailModal';
 
@@ -73,10 +78,13 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   onFilterSection,
 }) => {
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [works, setWorks] = useState<LiveWork[]>([]);
   const [totalWorks, setTotalWorks] = useState(0);
+  const [hasMoreWorks, setHasMoreWorks] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [workFilter, setWorkFilter] = useState('');
+  const [recentOnly, setRecentOnly] = useState(true);
   const [worksViewMode, setWorksViewMode] = useState<'grid' | 'list'>('grid');
   const [sortByHeat, setSortByHeat] = useState(true);
   const [workHeats, setWorkHeats] = useState<Record<number, number>>({});
@@ -98,10 +106,13 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
 
   useEffect(() => {
     setWorkFilter('');
+    setRecentOnly(true);
     setPreviewWorkIdx(0);
+    setLoadingMore(false);
     if (!booth.cid) {
       setWorks([]);
       setTotalWorks(0);
+      setHasMoreWorks(false);
       setError(null);
       setLoading(false);
       return;
@@ -110,6 +121,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
     if (cached) {
       setWorks(cached.works);
       setTotalWorks(cached.total);
+      setHasMoreWorks(cached.works.length < cached.total && cached.loadedPages < cached.pageCount);
       setError(cached.error || null);
       setLoading(false);
       return;
@@ -122,6 +134,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
       if (cancelled) return;
       setWorks(res.works);
       setTotalWorks(res.total);
+      setHasMoreWorks(res.works.length < res.total && res.loadedPages < res.pageCount);
       setError(res.error || null);
       setLoading(false);
     });
@@ -130,6 +143,16 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
       cancelled = true;
     };
   }, [booth.cid]);
+
+  const handleLoadMoreWorks = async () => {
+    if (!booth.cid || loadingMore) return;
+    setLoadingMore(true);
+    const updated = await fetchMoreCircleWorks(booth.cid);
+    setWorks(updated.works);
+    setTotalWorks(updated.total);
+    setHasMoreWorks(updated.works.length < updated.total && updated.loadedPages < updated.pageCount);
+    setLoadingMore(false);
+  };
 
   const worksIdsKey = works.map((w) => w.id).join(',');
   useEffect(() => {
@@ -150,11 +173,16 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
     });
   }, [worksIdsKey]);
 
+  const recentWorksCount = useMemo(() => works.filter(isCp33RecentWork).length, [works]);
+  const showingHistoricalFallback = recentOnly && works.length > 0 && recentWorksCount === 0;
+
   const filteredWorks = useMemo(() => {
     const q = workFilter.trim().toLowerCase();
+    const scopeList =
+      recentOnly && recentWorksCount > 0 ? works.filter(isCp33RecentWork) : works;
     const base = !q
-      ? works
-      : works.filter(
+      ? scopeList
+      : scopeList.filter(
           (w) =>
             w.name.toLowerCase().includes(q) ||
             w.type.toLowerCase().includes(q) ||
@@ -169,7 +197,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
       .sort((a, b) =>
         compareWorksByHeatThenNewest(a, b, (id) => workHeats[id] ?? getCachedWorkHeat(id))
       );
-  }, [works, workFilter, sortByHeat, workHeats]);
+  }, [works, workFilter, recentOnly, recentWorksCount, sortByHeat, workHeats]);
 
   // Keyboard shortcuts when BoothDetailSheet is open (and fullscreen modal is closed):
   // Enter -> instantly open first publication in fullscreen preview
@@ -435,6 +463,40 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
             </div>
           </div>
 
+          {works.length > 0 && (
+            <div className="flex items-center justify-between gap-1.5 flex-wrap">
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[10px] font-bold dark:border-slate-700 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setRecentOnly(true)}
+                  className={`rounded-md px-2 py-1 transition ${
+                    recentOnly
+                      ? 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  CP33/近期 ({recentWorksCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRecentOnly(false)}
+                  className={`rounded-md px-2 py-1 transition ${
+                    !recentOnly
+                      ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  全部历史 ({works.length}{totalWorks > works.length ? `/${totalWorks}` : ''})
+                </button>
+              </div>
+              {showingHistoricalFallback && (
+                <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                  暂无2026新刊，以下为往届参考
+                </span>
+              )}
+            </div>
+          )}
+
           {works.length > 4 && (
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
@@ -471,6 +533,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
                 {filteredWorks.map((w, idx) => {
                   const saved = Boolean(inRoute && w.name && wantedWorks.includes(w.name));
                   const hot = workHeats[w.id] ?? getCachedWorkHeat(w.id);
+                  const fresh = getWorkFreshnessBadge(w);
                   return (
                     <div
                       key={w.id || w.name}
@@ -495,18 +558,35 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
                             alt={w.name}
                             loading="lazy"
                             decoding="async"
-                            className="h-full w-full object-contain p-0.5 transition-transform duration-200 group-hover:scale-[1.03]"
+                            className={`h-full w-full object-contain p-0.5 transition-transform duration-200 group-hover:scale-[1.03] ${
+                              fresh?.kind === 'old' || fresh?.kind === 'soldout' ? 'opacity-75' : ''
+                            }`}
                           />
                         ) : (
                           <div className="flex h-full w-full items-center justify-center px-2 text-center text-[10px] text-slate-400 dark:text-slate-500">
                             无封面
                           </div>
                         )}
-                        {w.type && (
-                          <span className="absolute left-1.5 top-1.5 rounded-md bg-slate-950/75 px-1.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
-                            {w.type}
-                          </span>
-                        )}
+                        <div className="absolute left-1.5 top-1.5 flex items-center gap-1">
+                          {fresh && (
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 text-[9px] font-black shadow-xs ${
+                                fresh.kind === 'cp33'
+                                  ? 'bg-emerald-600 text-white'
+                                  : fresh.kind === 'soldout'
+                                  ? 'bg-rose-600 text-white'
+                                  : 'bg-amber-600/90 text-white'
+                              }`}
+                            >
+                              {fresh.label}
+                            </span>
+                          )}
+                          {w.type && (
+                            <span className="rounded-md bg-slate-950/75 px-1.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
+                              {w.type}
+                            </span>
+                          )}
+                        </div>
                         {saved && (
                           <span className="absolute right-1.5 top-1.5 rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
                             已记
@@ -561,6 +641,19 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
                   );
                 })}
               </div>
+              {hasMoreWorks && (
+                <button
+                  type="button"
+                  disabled={loadingMore}
+                  onClick={handleLoadMoreWorks}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 py-2 text-xs font-bold text-sky-800 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200"
+                >
+                  {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {loadingMore
+                    ? '正在加载下一页刊物…'
+                    : `加载更多刊物（已加载 ${works.length} / 共 ${totalWorks} 件）`}
+                </button>
+              )}
               <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
                 点封面看全屏大图，点右下书签直接记进购物车 · 快捷键 <kbd className="rounded bg-slate-200 px-1 font-mono dark:bg-slate-700">Enter</kbd> 连刷大图 / <kbd className="rounded bg-slate-200 px-1 font-mono dark:bg-slate-700">[</kbd><kbd className="rounded bg-slate-200 px-1 font-mono dark:bg-slate-700">]</kbd> 切上下摊。
               </p>
@@ -639,6 +732,19 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
                   </div>
                 </button>
               ))}
+              {hasMoreWorks && (
+                <button
+                  type="button"
+                  disabled={loadingMore}
+                  onClick={handleLoadMoreWorks}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 py-2 text-xs font-bold text-sky-800 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200"
+                >
+                  {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {loadingMore
+                    ? '正在加载下一页刊物…'
+                    : `加载更多刊物（已加载 ${works.length} / 共 ${totalWorks} 件）`}
+                </button>
+              )}
               <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
                 快捷键：<kbd className="rounded bg-slate-200 px-1 font-mono dark:bg-slate-700">Enter</kbd> 直接全屏连刷大图 · <kbd className="rounded bg-slate-200 px-1 font-mono dark:bg-slate-700">[</kbd>/<kbd className="rounded bg-slate-200 px-1 font-mono dark:bg-slate-700">]</kbd> 切上/下摊位。
               </p>

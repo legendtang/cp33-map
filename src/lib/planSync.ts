@@ -1,4 +1,11 @@
-import type { CompactBooth, EntryTicketMode, RouteStop, SectionInfo } from '../types';
+import type {
+  CompactBooth,
+  EntryTicketMode,
+  RouteStop,
+  SectionInfo,
+  StopStatus,
+  WorkItemMeta,
+} from '../types';
 
 export interface CompactSyncPayload {
   /** Schema version (omitted in v1, 2 in v2) */
@@ -19,7 +26,11 @@ export interface BackupStopRecord {
   shopName?: string;
   ip?: string;
   done?: boolean;
+  status?: StopStatus;
+  budgetYuan?: number;
+  note?: string;
   wantedWorks?: string[];
+  workMeta?: Record<string, WorkItemMeta>;
 }
 
 export interface BackupFilePayload {
@@ -89,14 +100,55 @@ function normalizeSectionIndices(val: unknown, maxLen: number): number[] {
   return out;
 }
 
+function normalizeStatus(val: unknown, fallbackDone: boolean): StopStatus {
+  if (val === 'todo' || val === 'bought' || val === 'soldout') return val;
+  return fallbackDone ? 'bought' : 'todo';
+}
+
+function normalizePrice(val: unknown): number | undefined {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n) || n < 0 || n > 1000000) return undefined;
+  return Math.round(n * 100) / 100;
+}
+
+function normalizeWorkMeta(val: unknown): Record<string, WorkItemMeta> | undefined {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) return undefined;
+  const out: Record<string, WorkItemMeta> = {};
+  for (const [k, raw] of Object.entries(val as Record<string, unknown>)) {
+    const key = k.trim();
+    if (!key || !raw || typeof raw !== 'object') continue;
+    const obj = raw as Record<string, unknown>;
+    const meta: WorkItemMeta = {};
+    const price = normalizePrice(obj.price);
+    if (price !== undefined) meta.price = price;
+    if (obj.status === 'todo' || obj.status === 'bought' || obj.status === 'soldout') {
+      meta.status = obj.status;
+    }
+    if (typeof obj.note === 'string' && obj.note.trim()) {
+      meta.note = obj.note.trim().slice(0, 120);
+    }
+    if (meta.price !== undefined || meta.status || meta.note) {
+      out[key] = meta;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function buildRouteStop(
   booth: CompactBooth,
   sections: SectionInfo[],
   index: number,
   done: boolean,
-  wanted: string[]
+  wanted: string[],
+  extras?: {
+    status?: StopStatus;
+    budgetYuan?: number;
+    note?: string;
+    workMeta?: Record<string, WorkItemMeta>;
+  }
 ): RouteStop {
   const sec = sections[booth.si];
+  const status = extras?.status ?? (done ? 'bought' : 'todo');
   return {
     id: `${booth.c}-sync-${Date.now()}-${index}`,
     boothCode: booth.c,
@@ -108,8 +160,12 @@ function buildRouteStop(
     ip: sec?.ip || sec?.raw || booth.c,
     x: booth.x + booth.w / 2,
     y: booth.y + booth.ht / 2,
-    done,
+    done: status === 'bought',
+    ...(status !== 'todo' ? { status } : {}),
+    ...(extras?.budgetYuan !== undefined ? { budgetYuan: extras.budgetYuan } : {}),
+    ...(extras?.note ? { note: extras.note } : {}),
     ...(wanted.length > 0 ? { wantedWorks: wanted } : {}),
+    ...(extras?.workMeta ? { workMeta: extras.workMeta } : {}),
   };
 }
 
@@ -224,7 +280,11 @@ export function exportBackupJson(params: {
       shopName: st.shopName || st.circleName || '',
       ip: st.ip,
       done: Boolean(st.done),
+      ...(st.status ? { status: st.status } : {}),
+      ...(typeof st.budgetYuan === 'number' ? { budgetYuan: st.budgetYuan } : {}),
+      ...(st.note ? { note: st.note } : {}),
       wantedWorks: st.wantedWorks && st.wantedWorks.length > 0 ? normalizeWanted(st.wantedWorks) : [],
+      ...(st.workMeta && Object.keys(st.workMeta).length > 0 ? { workMeta: st.workMeta } : {}),
     })),
   };
   return JSON.stringify(payload, null, 2);
@@ -318,7 +378,18 @@ export function parseBackupInput(
           continue;
         }
         seen.add(code);
-        stops.push(buildRouteStop(booth, sections, i, Boolean(rec.done), normalizeWanted(rec.wantedWorks)));
+        const status = normalizeStatus(rec.status, Boolean(rec.done));
+        const budgetYuan = normalizePrice(rec.budgetYuan);
+        const note = typeof rec.note === 'string' && rec.note.trim() ? rec.note.trim().slice(0, 120) : undefined;
+        const workMeta = normalizeWorkMeta(rec.workMeta);
+        stops.push(
+          buildRouteStop(booth, sections, i, status === 'bought', normalizeWanted(rec.wantedWorks), {
+            status,
+            budgetYuan,
+            note,
+            workMeta,
+          })
+        );
       }
 
       if (stops.length === 0 && selectedIpIds.length === 0 && selectedSectionIndices.length === 0) {
