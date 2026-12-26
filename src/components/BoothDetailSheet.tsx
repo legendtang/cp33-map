@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookmarkCheck,
   BookmarkPlus,
@@ -115,9 +115,13 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewWorkIdx, setPreviewWorkIdx] = useState(0);
   const [bookingDayTab, setBookingDayTab] = useState<'ALL' | 'DAY1' | 'DAY2'>('ALL');
-  const [liveBookingOverride, setLiveBookingOverride] = useState<CommercialBoothBookingGroup | null>(null);
+  const [liveBookingOverride, setLiveBookingOverride] = useState<{
+    boothCode: string;
+    group: CommercialBoothBookingGroup;
+  } | null>(null);
   const [bookingRefreshStatus, setBookingRefreshStatus] = useState<string | null>(null);
   const [bookingRefreshing, setBookingRefreshing] = useState(false);
+  const bookingRefreshSeqRef = useRef(0);
   const [posterZoomUrl, setPosterZoomUrl] = useState<string | null>(null);
 
   const activeScope: WorksScope = recentOnly ? 'cp33' : 'all';
@@ -126,9 +130,12 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
     [rawWorks, boothSamples]
   );
 
+  const boothCodeUpper = booth.c.toUpperCase();
   const commercialTier = commercialExtra?.tiers?.[booth.c] || (booth.com === 1 ? '企业展台' : '');
   const bookingGroup =
-    liveBookingOverride || commercialExtra?.bookingsByBooth?.[booth.c.toUpperCase()] || null;
+    (liveBookingOverride?.boothCode === boothCodeUpper ? liveBookingOverride.group : null) ||
+    commercialExtra?.bookingsByBooth?.[boothCodeUpper] ||
+    null;
 
   useEffect(() => {
     onModalOpenChange?.(previewOpen || Boolean(posterZoomUrl));
@@ -136,12 +143,14 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   }, [previewOpen, posterZoomUrl, onModalOpenChange]);
 
   useEffect(() => {
+    bookingRefreshSeqRef.current += 1;
     setWorkFilter('');
     setRecentOnly(true);
     setPreviewWorkIdx(0);
     setBookingDayTab('ALL');
     setLiveBookingOverride(null);
     setBookingRefreshStatus(null);
+    setBookingRefreshing(false);
     setPosterZoomUrl(null);
   }, [booth.c]);
 
@@ -208,21 +217,27 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
 
   const handleRefreshLiveBookings = async () => {
     if (bookingRefreshing) return;
+    const targetCode = booth.c.toUpperCase();
+    const reqSeq = ++bookingRefreshSeqRef.current;
     setBookingRefreshing(true);
     setBookingRefreshStatus(null);
     try {
-      const resp = await fetch(`/api/commercial-bookings?boothCode=${encodeURIComponent(booth.c)}`);
+      const resp = await fetch(`/api/commercial-bookings?boothCode=${encodeURIComponent(targetCode)}`);
       const data = await resp.json();
-      if (data?.ok && data.bookingsByBooth?.[booth.c.toUpperCase()]) {
-        setLiveBookingOverride(data.bookingsByBooth[booth.c.toUpperCase()]);
+      if (reqSeq !== bookingRefreshSeqRef.current) return;
+      if (data?.ok && data.bookingsByBooth?.[targetCode]) {
+        setLiveBookingOverride({ boothCode: targetCode, group: data.bookingsByBooth[targetCode] });
         setBookingRefreshStatus('已通过登录态接口实时刷新余量');
       } else {
         setBookingRefreshStatus(data?.error || '当前展示官方登录态同步快照');
       }
     } catch {
+      if (reqSeq !== bookingRefreshSeqRef.current) return;
       setBookingRefreshStatus('实时刷新失败，保留已同步官方快照');
     } finally {
-      setBookingRefreshing(false);
+      if (reqSeq === bookingRefreshSeqRef.current) {
+        setBookingRefreshing(false);
+      }
     }
   };
 

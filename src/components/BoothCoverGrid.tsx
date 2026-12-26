@@ -70,20 +70,21 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
     const [failedCovers, setFailedCovers] = useState<Set<number>>(() => new Set());
     const [localPageOffset, setLocalPageOffset] = useState(0);
     const [heatMap, setHeatMap] = useState<Record<number, number>>({});
+    const activeScope = recentOnly ? 'cp33' : 'all';
     const [result, setResult] = useState<CircleWorksResult | undefined>(() =>
-      getCachedCircleWorks(booth.cid)
+      getCachedCircleWorks(booth.cid, activeScope)
     );
     const [loading, setLoading] = useState(false);
 
-    // Sync cached state if booth.cid changes
+    // Sync cached state if booth.cid or scope changes
     useEffect(() => {
       setFailedCovers(new Set());
       setLocalPageOffset(0);
       setHeatMap({});
-      const cached = getCachedCircleWorks(booth.cid);
+      const cached = getCachedCircleWorks(booth.cid, activeScope);
       setResult(cached);
       setLoading(false);
-    }, [booth.cid]);
+    }, [booth.cid, activeScope]);
 
     // Observe proximity to viewport before firing /api/circle-works
     useEffect(() => {
@@ -111,7 +112,7 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
       if (!visible || result || !booth.cid) return;
       let cancelled = false;
       setLoading(true);
-      fetchCircleWorks(booth.cid).then((res) => {
+      fetchCircleWorks(booth.cid, activeScope).then((res) => {
         if (cancelled) return;
         setResult(res);
         setLoading(false);
@@ -119,7 +120,7 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
       return () => {
         cancelled = true;
       };
-    }, [visible, result, booth.cid]);
+    }, [visible, result, booth.cid, activeScope]);
 
     const allWorks = useMemo(() => {
       const base = mergeSampleWorksIntoList(result?.works || [], cp33Samples?.byBooth?.[booth.c]);
