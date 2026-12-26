@@ -224,7 +224,7 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
                 return next;
               })
             }
-            className="h-full w-full object-cover transition-transform duration-200 group-hover/cell:scale-[1.06]"
+            className="h-full w-full object-cover object-top transition-transform duration-200 group-hover/cell:scale-[1.06]"
           />
           {typeof hot === 'number' && hot > 0 && (
             <span className="pointer-events-none absolute bottom-1 left-1 inline-flex items-center gap-0.5 rounded bg-slate-950/75 px-1 py-0.5 text-[9px] font-bold text-amber-300 backdrop-blur-xs">
