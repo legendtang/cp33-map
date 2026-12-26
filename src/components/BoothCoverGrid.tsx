@@ -23,6 +23,7 @@ import {
   getCachedWorkHeat,
   requestWorkHeats,
 } from '../lib/workHeatCache';
+import { getWorkFreshnessBadge, isCp33RecentWork } from '../lib/workFreshness';
 import { HALL_BY_KEY } from '../lib/venue';
 import { optimizeCoverThumb } from '../lib/imageUrl';
 
@@ -31,6 +32,7 @@ interface BoothCoverTileProps {
   section?: SectionInfo;
   inRoute: boolean;
   compact?: boolean;
+  recentOnly?: boolean;
   globalCycleEpoch?: number;
   onOpenBooth: (booth: CompactBooth) => void;
   onOpenWorkPreview?: (booth: CompactBooth, works: LiveWork[], index: number) => void;
@@ -44,6 +46,7 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
     section,
     inRoute,
     compact = false,
+    recentOnly = true,
     globalCycleEpoch = 0,
     onOpenBooth,
     onOpenWorkPreview,
@@ -108,15 +111,31 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
     }, [visible, result, booth.cid]);
 
     const allWorks = result?.works || [];
-    // Sort all works of this booth by Heat DESC, then Newest (doujinshiID DESC)
+    // Filter to CP33 / recent works by default so ancient out-of-print books never crowd out current releases.
+    // If a booth has 0 recent works on CPP, fall back to its historical works and display a clear "往届" warning.
+    const { activeWorks, isHistoricalFallback, recentCount } = useMemo(() => {
+      if (allWorks.length === 0) {
+        return { activeWorks: allWorks, isHistoricalFallback: false, recentCount: 0 };
+      }
+      const recent = allWorks.filter(isCp33RecentWork);
+      if (!recentOnly) {
+        return { activeWorks: allWorks, isHistoricalFallback: false, recentCount: recent.length };
+      }
+      if (recent.length > 0) {
+        return { activeWorks: recent, isHistoricalFallback: false, recentCount: recent.length };
+      }
+      return { activeWorks: allWorks, isHistoricalFallback: true, recentCount: 0 };
+    }, [allWorks, recentOnly]);
+
+    // Sort active works by Heat DESC, then Newest (doujinshiID DESC)
     const sortedWorks = useMemo(() => {
-      if (allWorks.length <= 1) return allWorks;
-      return allWorks
+      if (activeWorks.length <= 1) return activeWorks;
+      return activeWorks
         .slice()
         .sort((a, b) =>
           compareWorksByHeatThenNewest(a, b, (id) => heatMap[id] ?? getCachedWorkHeat(id))
         );
-    }, [allWorks, heatMap]);
+    }, [activeWorks, heatMap]);
 
     // Collect works that actually have valid cover URLs (preserving index in sortedWorks for preview)
     const coverWorks = useMemo(() => {
@@ -144,16 +163,15 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
       return slice;
     }, [coverWorks, currentPage]);
 
-    // Request real CPP doujinshiHotCount for up to 16 works of this booth (1 batched edge-cached request!)
-    // so the hottest works automatically rise to Page 1 of the 2x2 mosaic instead of only checking slots 0..3.
+    // Request real CPP doujinshiHotCount for up to 16 candidate works (1 batched edge-cached request!)
     const candidateWorkIdsKey = useMemo(
       () =>
-        allWorks
+        activeWorks
           .filter((w) => w.cover && w.id > 0)
           .slice(0, 16)
           .map((w) => w.id)
           .join(','),
-      [allWorks]
+      [activeWorks]
     );
     useEffect(() => {
       if (!visible || !candidateWorkIdsKey) return;
@@ -183,15 +201,15 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
       return cancel;
     }, [visible, candidateWorkIdsKey]);
 
-    // Compute peak heat across known works in this booth and report to parent (for gallery heat sorting)
+    // Compute peak heat across active works in this booth and report to parent (for gallery heat sorting)
     const peakHeat = useMemo(() => {
       let max = -1;
-      for (const w of allWorks) {
+      for (const w of activeWorks) {
         const h = heatMap[w.id] ?? getCachedWorkHeat(w.id);
         if (typeof h === 'number' && h > max) max = h;
       }
       return max >= 0 ? max : null;
-    }, [allWorks, heatMap]);
+    }, [activeWorks, heatMap]);
 
     useEffect(() => {
       if (peakHeat !== null && onHeatResolved) {
@@ -228,13 +246,14 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
     const renderSubTile = (item: { work: LiveWork; origIndex: number }, extraCls = '') => {
       const { work, origIndex } = item;
       const hot = heatMap[work.id] ?? getCachedWorkHeat(work.id);
+      const fresh = getWorkFreshnessBadge(work);
       return (
         <button
           key={`${work.id || origIndex}-${currentPage}`}
           type="button"
           onClick={() => handleSubTileClick(origIndex)}
           className={`group/cell relative h-full w-full overflow-hidden bg-slate-100 text-left dark:bg-slate-900 focus:outline-none ${extraCls}`}
-          title={`点击预览：${work.name}${typeof hot === 'number' ? `（热度 ${hot}）` : ''}`}
+          title={`点击预览：${work.name}${typeof hot === 'number' ? `（热度 ${hot}）` : ''}${fresh ? ` [${fresh.label}]` : ''}`}
         >
           <img
             src={optimizeCoverThumb(work.cover)}
@@ -248,7 +267,9 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
                 return next;
               })
             }
-            className="h-full w-full object-cover object-top transition-transform duration-200 group-hover/cell:scale-[1.06]"
+            className={`h-full w-full object-cover object-top transition-transform duration-200 group-hover/cell:scale-[1.06] ${
+              isHistoricalFallback || fresh?.kind === 'old' || fresh?.kind === 'soldout' ? 'opacity-75' : ''
+            }`}
           />
           {typeof hot === 'number' && hot > 0 && (
             <span className="pointer-events-none absolute bottom-1 left-1 inline-flex items-center gap-0.5 rounded bg-slate-950/75 px-1 py-0.5 text-[9px] font-bold text-amber-300 backdrop-blur-xs">
@@ -341,8 +362,16 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
             {booth.c}
           </button>
 
-          {/* Top-right Work Count / Peak Heat Badge */}
+          {/* Top-right Work Count / Freshness Badge */}
           <div className="pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-1">
+            {isHistoricalFallback && (
+              <span
+                className="rounded-md bg-amber-600/90 px-1.5 py-0.5 text-[9px] font-bold text-white shadow-xs"
+                title="该摊暂未在 CPP 登记 2026 近期/CP33 新刊，当前展示往届作品供参考"
+              >
+                往届
+              </span>
+            )}
             {peakHeat !== null && peakHeat > 0 && visibleSlice.length <= 1 && (
               <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-black text-slate-950 shadow-xs">
                 <Flame className="h-2.5 w-2.5 fill-slate-950" />
@@ -351,7 +380,7 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
             )}
             {workCount > 0 && (
               <span className="rounded-md bg-sky-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
-                {workCount}件
+                {recentOnly && recentCount > 0 ? `${recentCount}新` : `${workCount}件`}
               </span>
             )}
           </div>
@@ -426,6 +455,7 @@ interface BoothCoverGridProps {
   sections: SectionInfo[];
   routeBoothSet: Set<string>;
   layout?: 'sidebar' | 'gallery';
+  recentOnly?: boolean;
   globalCycleEpoch?: number;
   showInlineRotateBar?: boolean;
   onOpenBooth: (booth: CompactBooth) => void;
@@ -439,6 +469,7 @@ export const BoothCoverGrid: React.FC<BoothCoverGridProps> = ({
   sections,
   routeBoothSet,
   layout = 'sidebar',
+  recentOnly: recentOnlyProp,
   globalCycleEpoch,
   showInlineRotateBar = false,
   onOpenBooth,
@@ -447,7 +478,9 @@ export const BoothCoverGrid: React.FC<BoothCoverGridProps> = ({
   onHeatResolved,
 }) => {
   const [internalEpoch, setInternalEpoch] = useState(0);
+  const [internalRecentOnly, setInternalRecentOnly] = useState(true);
   const effectiveEpoch = globalCycleEpoch !== undefined ? globalCycleEpoch : internalEpoch;
+  const effectiveRecentOnly = recentOnlyProp !== undefined ? recentOnlyProp : internalRecentOnly;
 
   const gridCls =
     layout === 'gallery'
@@ -457,8 +490,19 @@ export const BoothCoverGrid: React.FC<BoothCoverGridProps> = ({
   return (
     <div className="space-y-1.5">
       {showInlineRotateBar && booths.length > 0 && (
-        <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400">
-          <span>点拼图单张直看大图 · 点底部摊名进详情</span>
+        <div className="flex items-center justify-between gap-1.5 flex-wrap text-[10px] text-slate-500 dark:text-slate-400">
+          <button
+            type="button"
+            onClick={() => setInternalRecentOnly((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-bold transition ${
+              effectiveRecentOnly
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200'
+                : 'border-slate-300 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+            }`}
+            title="默认优先仅看 CP33 / 2026 近期在售新刊，避免古早旧本干扰"
+          >
+            {effectiveRecentOnly ? '只看CP33/近期' : '含往届历史'}
+          </button>
           <button
             type="button"
             onClick={() => setInternalEpoch((n) => n + 1)}
@@ -478,6 +522,7 @@ export const BoothCoverGrid: React.FC<BoothCoverGridProps> = ({
             section={sections[booth.si]}
             inRoute={routeBoothSet.has(booth.c)}
             compact={layout === 'sidebar'}
+            recentOnly={effectiveRecentOnly}
             globalCycleEpoch={effectiveEpoch}
             onOpenBooth={onOpenBooth}
             onOpenWorkPreview={onOpenWorkPreview}
@@ -515,6 +560,7 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
 }) => {
   const [limit, setLimit] = useState(48);
   const [onlyRoute, setOnlyRoute] = useState(false);
+  const [recentOnly, setRecentOnly] = useState(true);
   const [sortByHeat, setSortByHeat] = useState(false);
   const [cycleEpoch, setCycleEpoch] = useState(0);
   const [boothPeakHeat, setBoothPeakHeat] = useState<Record<string, number>>({});
@@ -575,6 +621,19 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setRecentOnly((v) => !v)}
+              className={`inline-flex h-9 sm:h-8 items-center rounded-xl border px-2.5 text-[11px] font-bold transition ${
+                recentOnly
+                  ? 'border-emerald-400 bg-emerald-50 text-emerald-800 dark:border-emerald-500/50 dark:bg-emerald-500/20 dark:text-emerald-200'
+                  : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+              }`}
+              title="默认优先仅展示 CP33 / 2026 近期在售新刊，过滤古早旧本"
+            >
+              {recentOnly ? 'CP33/近期' : '含往届'}
+            </button>
+
             <button
               type="button"
               onClick={() => setCycleEpoch((n) => n + 1)}
@@ -639,6 +698,7 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
                 sections={sections}
                 routeBoothSet={routeBoothSet}
                 layout="gallery"
+                recentOnly={recentOnly}
                 globalCycleEpoch={cycleEpoch}
                 onOpenBooth={(b) => {
                   onClose();

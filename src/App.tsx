@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Ban,
   BookOpen,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Compass,
@@ -17,9 +19,12 @@ import {
   Maximize2,
   Monitor,
   Moon,
+  Navigation,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  RefreshCw,
+  RotateCcw,
   Route,
   Search,
   ShoppingBag,
@@ -59,7 +64,8 @@ import { IpFilterExplorer } from './components/IpFilterExplorer';
 import { OfficialGuidesModal } from './components/OfficialGuidesModal';
 import { WorkDetailModal } from './components/WorkDetailModal';
 import { BoothCoverGalleryModal, BoothCoverGrid } from './components/BoothCoverGrid';
-import { CartPreviewModal } from './components/CartPreviewModal';
+import { CartPreviewModal, type CartMetaPatch } from './components/CartPreviewModal';
+import { APP_CHANGELOG, APP_VERSION, APP_VERSION_STORAGE_KEY } from './lib/version';
 import type { LiveWork } from './types';
 
 type SidebarTab = 'ips' | 'search' | 'route' | 'jargon' | 'activities';
@@ -130,6 +136,17 @@ export default function App() {
     booths: CompactBooth[];
   } | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
+  const [changelogOpen, setChangelogOpen] = useState(false);
+  const [swUpdateAvailable, setSwUpdateAvailable] = useState(false);
+  const [lastClearedStops, setLastClearedStops] = useState<RouteStop[] | null>(null);
+  const [showVersionBanner, setShowVersionBanner] = useState(() => {
+    try {
+      const seen = localStorage.getItem(APP_VERSION_STORAGE_KEY);
+      return seen !== APP_VERSION;
+    } catch {
+      return false;
+    }
+  });
   const [installPrompt, setInstallPrompt] = useState<{
     prompt: () => Promise<void>;
     userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
@@ -195,16 +212,19 @@ export default function App() {
     const onInstalled = () => setInstallPrompt(null);
     const onOnline = () => setIsOffline(false);
     const onOffline = () => setIsOffline(true);
+    const onSwUpdated = () => setSwUpdateAvailable(true);
 
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onInstalled);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    window.addEventListener('cp33:sw-updated', onSwUpdated);
     return () => {
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onInstalled);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      window.removeEventListener('cp33:sw-updated', onSwUpdated);
     };
   }, []);
 
@@ -498,7 +518,12 @@ export default function App() {
   }, [navBoothList, selectedBooth]);
 
   const anyModalOpen =
-    guidesOpen || boothModalOpen || Boolean(searchPreviewQueue) || Boolean(coverGallery) || cartOpen;
+    guidesOpen ||
+    boothModalOpen ||
+    Boolean(searchPreviewQueue) ||
+    Boolean(coverGallery) ||
+    cartOpen ||
+    changelogOpen;
 
   const addBoothToRoute = useCallback(
     (booth: CompactBooth) => {
@@ -602,6 +627,100 @@ export default function App() {
     []
   );
 
+  const dismissVersionBanner = useCallback(() => {
+    setShowVersionBanner(false);
+    try {
+      localStorage.setItem(APP_VERSION_STORAGE_KEY, APP_VERSION);
+    } catch {}
+  }, []);
+
+  const updateCartEntryMeta = useCallback(
+    (stopId: string, workName: string | undefined, patch: CartMetaPatch) => {
+      setRouteStops((prev) =>
+        prev.map((s) => {
+          if (s.id !== stopId) return s;
+          if (workName) {
+            const nextMeta = { ...(s.workMeta || {}) };
+            const cur = { ...(nextMeta[workName] || {}) };
+            if (patch.status !== undefined) cur.status = patch.status;
+            if (patch.price !== undefined) {
+              if (patch.price === null) delete cur.price;
+              else cur.price = patch.price;
+            }
+            if (patch.note !== undefined) {
+              if (patch.note) cur.note = patch.note;
+              else delete cur.note;
+            }
+            if (cur.price !== undefined || cur.status || cur.note) {
+              nextMeta[workName] = cur;
+            } else {
+              delete nextMeta[workName];
+            }
+
+            // Keep stop-level done/status synced when all bookmarked works are finished
+            let nextStatus = s.status || (s.done ? 'bought' : 'todo');
+            const worksList = s.wantedWorks || [];
+            if (worksList.length > 0) {
+              const statuses = worksList.map((w) => nextMeta[w]?.status || 'todo');
+              if (statuses.every((st) => st === 'bought')) nextStatus = 'bought';
+              else if (statuses.every((st) => st === 'soldout')) nextStatus = 'soldout';
+              else if (statuses.some((st) => st === 'todo')) nextStatus = 'todo';
+            }
+
+            return {
+              ...s,
+              done: nextStatus === 'bought',
+              status: nextStatus,
+              workMeta: Object.keys(nextMeta).length > 0 ? nextMeta : undefined,
+            };
+          }
+
+          // Whole-booth stop update
+          const nextStatus = patch.status ?? s.status ?? (s.done ? 'bought' : 'todo');
+          const nextStop: RouteStop = {
+            ...s,
+            done: nextStatus === 'bought',
+            status: nextStatus,
+          };
+          if (patch.price !== undefined) {
+            if (patch.price === null) delete nextStop.budgetYuan;
+            else nextStop.budgetYuan = patch.price;
+          }
+          if (patch.note !== undefined) {
+            if (patch.note) nextStop.note = patch.note;
+            else delete nextStop.note;
+          }
+          return nextStop;
+        })
+      );
+    },
+    []
+  );
+
+  const handleClearAllStops = useCallback(() => {
+    setRouteStops((prev) => {
+      if (prev.length > 0) setLastClearedStops(prev);
+      return [];
+    });
+  }, []);
+
+  const handleUndoClearStops = useCallback(() => {
+    if (!lastClearedStops || lastClearedStops.length === 0) return;
+    setRouteStops(lastClearedStops);
+    setLastClearedStops(null);
+  }, [lastClearedStops]);
+
+  // Next unvisited/unsold stop for the One-Handed Live Field Guide Bar on the map
+  const nextTodoStopIndex = useMemo(
+    () =>
+      plannedRoute.orderedStops.findIndex(
+        (s) => (s.status || (s.done ? 'bought' : 'todo')) === 'todo'
+      ),
+    [plannedRoute.orderedStops]
+  );
+  const nextTodoStop = nextTodoStopIndex >= 0 ? plannedRoute.orderedStops[nextTodoStopIndex] : null;
+  const nextTodoLeg = nextTodoStopIndex >= 0 ? plannedRoute.legs[nextTodoStopIndex] : null;
+
   const removeWantedWork = useCallback((stopId: string, workName: string) => {
     setRouteStops((prev) =>
       prev.map((s) => {
@@ -694,6 +813,22 @@ export default function App() {
     setFocusRequest((prev) => ({ boothCode: booth.c, seq: (prev?.seq || 0) + 1 }));
   }, []);
 
+  const advanceFieldStop = useCallback(
+    (status: 'bought' | 'soldout') => {
+      if (!nextTodoStop) return;
+      updateCartEntryMeta(nextTodoStop.id, undefined, { status });
+      const following = plannedRoute.orderedStops.find(
+        (s, idx) =>
+          idx > nextTodoStopIndex && (s.status || (s.done ? 'bought' : 'todo')) === 'todo'
+      );
+      if (following) {
+        const b = searchIndex.boothByCode.get(following.boothCode.toUpperCase());
+        if (b) locateBooth(b);
+      }
+    },
+    [nextTodoStop, nextTodoStopIndex, plannedRoute.orderedStops, searchIndex.boothByCode, updateCartEntryMeta, locateBooth]
+  );
+
   const goPrevNavBooth = useCallback(() => {
     if (navBoothIndex > 0) {
       locateBooth(navBoothList[navBoothIndex - 1]);
@@ -750,9 +885,22 @@ export default function App() {
             CP
           </div>
           <div className="min-w-0">
-            <h1 className="text-sm font-black tracking-tight text-slate-900 dark:text-white truncate">
-              CP33 地理人教版<span className="hidden sm:inline font-bold text-slate-500 dark:text-slate-400">（CP33 人话导览地图）</span>
-            </h1>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <h1 className="text-sm font-black tracking-tight text-slate-900 dark:text-white truncate">
+                CP33 地理人教版<span className="hidden sm:inline font-bold text-slate-500 dark:text-slate-400">（CP33 人话导览地图）</span>
+              </h1>
+              <button
+                type="button"
+                onClick={() => {
+                  dismissVersionBanner();
+                  setChangelogOpen(true);
+                }}
+                className="shrink-0 rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-mono font-bold text-sky-700 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-300"
+                title="查看当前版本号与最近更新内容"
+              >
+                {APP_VERSION}
+              </button>
+            </div>
             <p className="hidden lg:block text-[10px] text-slate-500 dark:text-slate-400 truncate">
               全量 {ipCatalog.length} 个 IP 多选筛摊 · 535 专区黑话翻译 · 虹桥枢纽路线规划 · 10,745 摊高清矢量图
             </p>
@@ -855,6 +1003,85 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {/* New Version Live SW Refresh Banner */}
+      {swUpdateAvailable && (
+        <div className="flex items-center justify-between gap-2 bg-sky-600 px-3 sm:px-4 py-1.5 text-xs font-bold text-white shrink-0">
+          <span className="truncate">发现新版 CP33 地理人教版已就绪，点击刷新立即生效</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="inline-flex items-center gap-1 rounded-md bg-white px-2.5 py-1 text-[11px] font-black text-sky-700 hover:bg-sky-50"
+            >
+              <RefreshCw className="h-3 w-3" />
+              立即刷新
+            </button>
+            <button
+              type="button"
+              onClick={() => setSwUpdateAvailable(false)}
+              className="rounded p-0.5 hover:bg-sky-700"
+              aria-label="稍后刷新"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Version Update What's New Banner (shown once per new release) */}
+      {showVersionBanner && !swUpdateAvailable && (
+        <div className="flex items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-3 sm:px-4 py-1.5 text-[11px] font-semibold text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-100 shrink-0">
+          <span className="truncate">
+            ✨ 已更新至 <strong>{APP_VERSION}</strong>：{APP_CHANGELOG[0].summary}
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                dismissVersionBanner();
+                setChangelogOpen(true);
+              }}
+              className="rounded-md border border-amber-300 bg-white px-2 py-0.5 text-[10px] font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-slate-800 dark:text-amber-200"
+            >
+              看更新
+            </button>
+            <button
+              type="button"
+              onClick={dismissVersionBanner}
+              className="rounded p-0.5 text-amber-700 hover:bg-amber-200/60 dark:text-amber-300"
+              aria-label="关闭更新提示"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Undo Clear Route Banner */}
+      {lastClearedStops && lastClearedStops.length > 0 && (
+        <div className="flex items-center justify-between gap-2 bg-slate-900 px-3 sm:px-4 py-2 text-xs font-bold text-white dark:bg-slate-800 shrink-0">
+          <span>已清空 {lastClearedStops.length} 个逛展摊位，误操作了？</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleUndoClearStops}
+              className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-2.5 py-1 text-[11px] font-black text-slate-950 hover:bg-emerald-400"
+            >
+              <RotateCcw className="h-3 w-3" />
+              撤销恢复
+            </button>
+            <button
+              type="button"
+              onClick={() => setLastClearedStops(null)}
+              className="rounded p-0.5 hover:bg-slate-700"
+              aria-label="关闭撤销提示"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Sync Import Toast Banner */}
       {syncNotice && (
@@ -1570,14 +1797,18 @@ export default function App() {
                 onChangeEntryMode={setEntryMode}
                 onToggleDone={(id) =>
                   setRouteStops((prev) =>
-                    prev.map((s) => (s.id === id ? { ...s, done: !s.done } : s))
+                    prev.map((s) => {
+                      if (s.id !== id) return s;
+                      const nextDone = !s.done;
+                      return { ...s, done: nextDone, status: nextDone ? 'bought' : 'todo' };
+                    })
                   )
                 }
                 onRemoveStop={(id) =>
                   setRouteStops((prev) => prev.filter((s) => s.id !== id))
                 }
                 onRemoveWantedWork={removeWantedWork}
-                onClearAll={() => setRouteStops([])}
+                onClearAll={handleClearAllStops}
                 onLocateStop={(stop) => {
                   const b = searchIndex.boothByCode.get(stop.boothCode.toUpperCase());
                   if (b) locateBooth(b);
@@ -1656,6 +1887,62 @@ export default function App() {
               onBackToOverview={() => setActiveHall(null)}
               onSwitchHall={(h) => setActiveHall(h)}
             />
+          )}
+
+          {/* One-Handed Live Field Guide Bar: Check off current stop & jump straight to next stop */}
+          {nextTodoStop && !selectedBooth && (
+            <div className="pointer-events-none absolute bottom-3 left-2 right-2 z-20 flex justify-center">
+              <div className="pointer-events-auto flex max-w-xl w-full items-center gap-2 rounded-2xl border border-slate-200/90 bg-white/95 px-3 py-2 shadow-xl backdrop-blur dark:border-slate-700 dark:bg-slate-900/95">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const b = searchIndex.boothByCode.get(nextTodoStop.boothCode.toUpperCase());
+                    if (b) locateBooth(b);
+                  }}
+                  className="min-w-0 flex-1 text-left"
+                  title="点击直达地图定位该摊位"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-0.5 rounded-md bg-sky-600 px-1.5 py-0.5 text-[10px] font-black text-white dark:bg-sky-500 dark:text-slate-950">
+                      <Navigation className="h-2.5 w-2.5" />
+                      第 {nextTodoStopIndex + 1}/{plannedRoute.orderedStops.length} 站
+                    </span>
+                    <span className="font-black text-xs text-rose-700 dark:text-rose-300">
+                      {nextTodoStop.boothCode}
+                    </span>
+                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                      {nextTodoStop.shopName || nextTodoStop.circleName || nextTodoStop.ip}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                    {HALL_BY_KEY[nextTodoStop.hall].shortLabel}
+                    {nextTodoLeg ? ` · 约 ${nextTodoLeg.distanceMeters}m (${nextTodoLeg.minutes}分)` : ''}
+                    {nextTodoStop.wantedWorks && nextTodoStop.wantedWorks.length > 0
+                      ? ` · 想买:${nextTodoStop.wantedWorks[0]}`
+                      : ''}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => advanceFieldStop('soldout')}
+                  className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-slate-300 bg-slate-100 px-2.5 text-[11px] font-bold text-slate-700 hover:border-amber-400 hover:text-amber-800 active:scale-95 transition dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  title="标记该摊已切/买不到并跳到下一站"
+                >
+                  <Ban className="h-3.5 w-3.5" />
+                  切了
+                </button>
+                <button
+                  type="button"
+                  onClick={() => advanceFieldStop('bought')}
+                  className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl bg-emerald-600 px-3 text-xs font-black text-white hover:bg-emerald-700 active:scale-95 transition shadow-xs dark:bg-emerald-500 dark:text-slate-950"
+                  title="标记已买并自动定位到下一站"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  打卡下站
+                </button>
+              </div>
+            </div>
           )}
 
           {/* Selected Booth Detail Sheet */}
@@ -1788,11 +2075,7 @@ export default function App() {
             const b = searchIndex.boothByCode.get(stop.boothCode.toUpperCase());
             if (b) locateBooth(b);
           }}
-          onToggleDone={(id) =>
-            setRouteStops((prev) =>
-              prev.map((s) => (s.id === id ? { ...s, done: !s.done } : s))
-            )
-          }
+          onUpdateEntryMeta={updateCartEntryMeta}
           onRemoveStop={(id) =>
             setRouteStops((prev) => prev.filter((s) => s.id !== id))
           }
@@ -1804,6 +2087,60 @@ export default function App() {
           }}
           onClose={() => setCartOpen(false)}
         />
+      )}
+      {changelogOpen && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="版本更新说明"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setChangelogOpen(false);
+          }}
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl space-y-3 dark:border-slate-700 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2.5 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <span className="rounded-lg bg-sky-600 px-2 py-0.5 text-xs font-mono font-black text-white dark:bg-sky-500 dark:text-slate-950">
+                  {APP_VERSION}
+                </span>
+                <h2 className="text-sm font-black text-slate-900 dark:text-white">
+                  CP33 地理人教版 · 更新日志
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChangelogOpen(false)}
+                className="inline-flex h-8 items-center gap-1 rounded-xl border border-slate-300 bg-slate-100 px-2.5 text-xs font-bold text-slate-800 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+              >
+                <X className="h-4 w-4" />
+                关闭
+              </button>
+            </div>
+            <div className="space-y-3 max-h-[65dvh] overflow-y-auto pr-1">
+              {APP_CHANGELOG.map((rel) => (
+                <div
+                  key={rel.version}
+                  className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5 dark:border-slate-700/80 dark:bg-slate-800/60"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-mono font-black text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                      {rel.version}
+                    </span>
+                    <span className="text-xs font-bold text-slate-900 dark:text-white">
+                      {rel.summary}
+                    </span>
+                  </div>
+                  <ul className="space-y-1 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed list-disc pl-4">
+                    {rel.bullets.map((b, i) => (
+                      <li key={i}>{b}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
       {searchPreviewQueue && (() => {
         const curBooth = searchPreviewQueue.booths[searchPreviewQueue.index];

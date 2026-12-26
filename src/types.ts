@@ -119,6 +119,17 @@ export interface WorkDetail {
   cppUrl: string;
 }
 
+export type StopStatus = 'todo' | 'bought' | 'soldout';
+
+export interface WorkItemMeta {
+  /** Estimated price in CNY (¥) */
+  price?: number;
+  /** Per-work field status */
+  status?: StopStatus;
+  /** Short field note (pickup time, freebie condition, pickup code, etc.) */
+  note?: string;
+}
+
 export interface RouteStop {
   id: string;
   boothCode: string;
@@ -131,8 +142,16 @@ export interface RouteStop {
   x: number;
   y: number;
   done: boolean;
+  /** Rich field status (todo / bought / soldout); synced with done for backward compatibility */
+  status?: StopStatus;
+  /** Optional booth-level estimated budget in CNY (¥) when no per-work prices are set */
+  budgetYuan?: number;
+  /** Optional booth-level note (e.g. open time / pickup code / self-proof requirement) */
+  note?: string;
   /** Optional list of specific publication/work names bookmarked at this booth */
   wantedWorks?: string[];
+  /** Optional per-work price / status / note keyed by work name */
+  workMeta?: Record<string, WorkItemMeta>;
 }
 
 export interface PlannedLeg {

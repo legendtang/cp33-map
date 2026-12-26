@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Ban,
   BookOpen,
   CheckCircle2,
   Circle,
@@ -8,11 +9,12 @@ import {
   ImageOff,
   Loader2,
   MapPin,
+  Pencil,
   ShoppingBag,
   Trash2,
   X,
 } from 'lucide-react';
-import type { CompactBooth, LiveWork, PlannedRoute, RouteStop } from '../types';
+import type { CompactBooth, LiveWork, PlannedRoute, RouteStop, StopStatus } from '../types';
 import {
   fetchCircleWorks,
   getCachedCircleWorks,
@@ -29,28 +31,45 @@ interface CartEntry {
   /** Specific bookmarked work title, or undefined if whole booth was added */
   workName?: string;
   orderNumber: number;
+  status: StopStatus;
+  price?: number;
+  note?: string;
+}
+
+export interface CartMetaPatch {
+  status?: StopStatus;
+  price?: number | null;
+  note?: string;
 }
 
 interface CartItemCardProps {
   entry: CartEntry;
   onOpenWorkPreview: (booth: CompactBooth, works: LiveWork[], index: number) => void;
   onLocateStop: (stop: RouteStop) => void;
-  onToggleDone: (stopId: string) => void;
+  onUpdateEntryMeta: (stopId: string, workName: string | undefined, patch: CartMetaPatch) => void;
   onRemoveEntry: (stop: RouteStop, workName?: string) => void;
 }
 
 const CartItemCard: React.FC<CartItemCardProps> = React.memo(
-  ({ entry, onOpenWorkPreview, onLocateStop, onToggleDone, onRemoveEntry }) => {
-    const { stop, booth, workName, orderNumber } = entry;
+  ({ entry, onOpenWorkPreview, onLocateStop, onUpdateEntryMeta, onRemoveEntry }) => {
+    const { stop, booth, workName, orderNumber, status, price, note } = entry;
     const cardRef = useRef<HTMLDivElement>(null);
     const circleId = booth?.cid || '';
     const [visible, setVisible] = useState(false);
     const [imgFailed, setImgFailed] = useState(false);
     const [hotCount, setHotCount] = useState<number | undefined>(undefined);
+    const [editing, setEditing] = useState(false);
+    const [priceDraft, setPriceDraft] = useState(price !== undefined ? String(price) : '');
+    const [noteDraft, setNoteDraft] = useState(note || '');
     const [result, setResult] = useState<CircleWorksResult | undefined>(() =>
       getCachedCircleWorks(circleId)
     );
     const [loading, setLoading] = useState(false);
+
+    useEffect(() => {
+      setPriceDraft(price !== undefined ? String(price) : '');
+      setNoteDraft(note || '');
+    }, [price, note]);
 
     useEffect(() => {
       setImgFailed(false);
@@ -119,6 +138,8 @@ const CartItemCard: React.FC<CartItemCardProps> = React.memo(
     const coverUrl = !imgFailed && targetWork?.cover ? targetWork.cover : '';
     const displayTitle = workName || targetWork?.name || stop.shopName || stop.circleName || stop.boothCode;
     const hallShort = HALL_BY_KEY[stop.hall]?.shortLabel || stop.hall;
+    const isBought = status === 'bought';
+    const isSoldout = status === 'soldout';
 
     const handleCardClick = () => {
       if (booth && works.length > 0) {
@@ -128,12 +149,23 @@ const CartItemCard: React.FC<CartItemCardProps> = React.memo(
       }
     };
 
+    const saveMeta = () => {
+      const pNum = priceDraft.trim() === '' ? null : Number(priceDraft.trim());
+      onUpdateEntryMeta(stop.id, workName, {
+        price: pNum !== null && Number.isFinite(pNum) && pNum >= 0 ? Math.round(pNum * 100) / 100 : null,
+        note: noteDraft.trim().slice(0, 120),
+      });
+      setEditing(false);
+    };
+
     return (
       <div
         ref={cardRef}
         className={`group flex flex-col overflow-hidden rounded-xl border bg-white transition shadow-xs hover:border-sky-400 hover:shadow-md dark:bg-slate-800/85 ${
-          stop.done
-            ? 'border-emerald-300 opacity-70 dark:border-emerald-500/40'
+          isBought
+            ? 'border-emerald-300 opacity-75 dark:border-emerald-500/40'
+            : isSoldout
+            ? 'border-slate-300 opacity-60 dark:border-slate-600'
             : 'border-slate-200 dark:border-slate-700/80'
         }`}
       >
@@ -152,7 +184,7 @@ const CartItemCard: React.FC<CartItemCardProps> = React.memo(
               decoding="async"
               onError={() => setImgFailed(true)}
               className={`h-full w-full object-contain p-0.5 transition-transform duration-200 group-hover:scale-[1.03] ${
-                stop.done ? 'grayscale-[45%]' : ''
+                isBought ? 'grayscale-[35%]' : isSoldout ? 'grayscale' : ''
               }`}
             />
           ) : loading || (!result && circleId) ? (
@@ -179,35 +211,45 @@ const CartItemCard: React.FC<CartItemCardProps> = React.memo(
             <span>{stop.boothCode}</span>
           </span>
 
-          {/* Top-right Badge: Specific Bookmarked Work vs Whole Booth */}
+          {/* Top-right Badge */}
           <span
             className={`absolute right-1.5 top-1.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold shadow-xs ${
-              stop.done
+              isBought
                 ? 'bg-emerald-600 text-white'
+                : isSoldout
+                ? 'bg-slate-700 text-slate-100'
                 : workName
                 ? 'bg-amber-500 text-slate-950'
                 : 'bg-sky-600/90 text-white'
             }`}
           >
-            {stop.done ? '已买' : workName ? '记本' : '整摊'}
+            {isBought ? '已买' : isSoldout ? '已切' : workName ? '记本' : '整摊'}
           </span>
 
+          {/* Bottom-left Heat + Bottom-right Price */}
           {typeof hotCount === 'number' && hotCount > 0 && (
             <span className="pointer-events-none absolute bottom-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-md bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 backdrop-blur-xs">
               <Flame className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
               {formatHeatCount(hotCount)}
             </span>
           )}
+          {typeof price === 'number' && price > 0 && (
+            <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded-md bg-rose-600/90 px-1.5 py-0.5 text-[10px] font-black text-white shadow-xs">
+              ¥{price}
+            </span>
+          )}
         </button>
 
-        {/* Bottom Info & Quick Actions */}
+        {/* Bottom Info & Field Actions */}
         <div className="p-2 space-y-1.5">
-          <button
-            type="button"
-            onClick={handleCardClick}
-            className="w-full text-left"
-          >
-            <div className="text-[11px] font-bold text-slate-900 dark:text-white truncate leading-tight">
+          <button type="button" onClick={handleCardClick} className="w-full text-left">
+            <div
+              className={`text-[11px] font-bold truncate leading-tight ${
+                isSoldout
+                  ? 'line-through text-slate-400 dark:text-slate-500'
+                  : 'text-slate-900 dark:text-white'
+              }`}
+            >
               {displayTitle}
             </div>
             <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight">
@@ -215,28 +257,96 @@ const CartItemCard: React.FC<CartItemCardProps> = React.memo(
             </div>
           </button>
 
+          {note && !editing && (
+            <div className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-900 line-clamp-2 dark:bg-amber-500/15 dark:text-amber-200">
+              备：{note}
+            </div>
+          )}
+
+          {editing && (
+            <div className="space-y-1 rounded-lg border border-sky-200 bg-sky-50/70 p-1.5 dark:border-sky-500/30 dark:bg-slate-900">
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="1"
+                value={priceDraft}
+                onChange={(e) => setPriceDraft(e.target.value)}
+                placeholder="预估价 ¥（选填）"
+                className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              />
+              <input
+                type="text"
+                value={noteDraft}
+                onChange={(e) => setNoteDraft(e.target.value)}
+                placeholder="备注：开摊时间/暗号/自证"
+                maxLength={120}
+                className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              />
+              <div className="flex gap-1">
+                <button
+                  type="button"
+                  onClick={saveMeta}
+                  className="flex-1 rounded bg-sky-600 py-1 text-[10px] font-bold text-white hover:bg-sky-700"
+                >
+                  保存
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditing(false)}
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-1 pt-0.5 border-t border-slate-100 dark:border-slate-700/70">
             <button
               type="button"
-              onClick={() => onToggleDone(stop.id)}
-              className={`inline-flex flex-1 items-center justify-center gap-1 rounded-lg py-1 text-[10px] font-bold transition ${
-                stop.done
+              onClick={() =>
+                onUpdateEntryMeta(stop.id, workName, { status: isBought ? 'todo' : 'bought' })
+              }
+              className={`inline-flex flex-1 items-center justify-center gap-0.5 rounded-lg py-1 text-[10px] font-bold transition ${
+                isBought
                   ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
                   : 'bg-slate-100 text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 dark:bg-slate-700/80 dark:text-slate-200'
               }`}
-              title={stop.done ? '取消已买标记' : '标记该摊已买/已逛'}
+              title={isBought ? '取消已买标记' : '标记已买'}
             >
-              {stop.done ? (
-                <>
-                  <CheckCircle2 className="h-3 w-3" />
-                  已买
-                </>
-              ) : (
-                <>
-                  <Circle className="h-3 w-3" />
-                  打卡
-                </>
-              )}
+              {isBought ? <CheckCircle2 className="h-3 w-3" /> : <Circle className="h-3 w-3" />}
+              {isBought ? '已买' : '打卡'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateEntryMeta(stop.id, workName, { status: isSoldout ? 'todo' : 'soldout' })
+              }
+              className={`inline-flex h-6 px-1.5 items-center justify-center gap-0.5 rounded-lg border text-[10px] font-bold transition ${
+                isSoldout
+                  ? 'border-slate-500 bg-slate-700 text-white'
+                  : 'border-slate-200 bg-white text-slate-500 hover:border-amber-400 hover:text-amber-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+              }`}
+              title={isSoldout ? '取消已切标记' : '标记已切/售罄（不再绕回去）'}
+            >
+              <Ban className="h-2.5 w-2.5" />
+              切了
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setEditing((v) => !v)}
+              className={`inline-flex h-6 w-6 items-center justify-center rounded-lg border transition ${
+                editing || price || note
+                  ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200'
+                  : 'border-slate-200 bg-white text-slate-500 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+              }`}
+              title="记价格与备注（开摊时间/暗号/自证）"
+              aria-label="编辑价格与备注"
+            >
+              <Pencil className="h-3 w-3" />
             </button>
 
             <button
@@ -272,7 +382,7 @@ interface CartPreviewModalProps {
   boothByCode: Map<string, CompactBooth>;
   onOpenWorkPreview: (booth: CompactBooth, works: LiveWork[], index: number) => void;
   onLocateStop: (stop: RouteStop) => void;
-  onToggleDone: (stopId: string) => void;
+  onUpdateEntryMeta: (stopId: string, workName: string | undefined, patch: CartMetaPatch) => void;
   onRemoveStop: (stopId: string) => void;
   onRemoveWantedWork: (stopId: string, workName: string) => void;
   onOpenRoutePanel: () => void;
@@ -284,13 +394,13 @@ export const CartPreviewModal: React.FC<CartPreviewModalProps> = ({
   boothByCode,
   onOpenWorkPreview,
   onLocateStop,
-  onToggleDone,
+  onUpdateEntryMeta,
   onRemoveStop,
   onRemoveWantedWork,
   onOpenRoutePanel,
   onClose,
 }) => {
-  const [filter, setFilter] = useState<'all' | 'todo' | 'works'>('all');
+  const [filter, setFilter] = useState<'all' | 'todo' | 'bought' | 'soldout' | 'works'>('all');
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -308,14 +418,19 @@ export const CartPreviewModal: React.FC<CartPreviewModalProps> = ({
     plannedRoute.orderedStops.forEach((stop, idx) => {
       const booth = boothByCode.get(stop.boothCode.toUpperCase());
       const orderNumber = idx + 1;
+      const stopStatus: StopStatus = stop.status || (stop.done ? 'bought' : 'todo');
       if (stop.wantedWorks && stop.wantedWorks.length > 0) {
         for (const w of stop.wantedWorks) {
+          const wm = stop.workMeta?.[w];
           out.push({
             key: `${stop.id}::${w}`,
             stop,
             booth,
             workName: w,
             orderNumber,
+            status: wm?.status || stopStatus,
+            price: wm?.price,
+            note: wm?.note || stop.note,
           });
         }
       } else {
@@ -324,20 +439,58 @@ export const CartPreviewModal: React.FC<CartPreviewModalProps> = ({
           stop,
           booth,
           orderNumber,
+          status: stopStatus,
+          price: stop.budgetYuan,
+          note: stop.note,
         });
       }
     });
     return out;
   }, [plannedRoute.orderedStops, boothByCode]);
 
+  const stats = useMemo(() => {
+    let todoCount = 0;
+    let boughtCount = 0;
+    let soldoutCount = 0;
+    let todoYuan = 0;
+    let spentYuan = 0;
+    let pricedItems = 0;
+    for (const e of allEntries) {
+      if (e.status === 'bought') {
+        boughtCount += 1;
+        if (typeof e.price === 'number') {
+          spentYuan += e.price;
+          pricedItems += 1;
+        }
+      } else if (e.status === 'soldout') {
+        soldoutCount += 1;
+      } else {
+        todoCount += 1;
+        if (typeof e.price === 'number') {
+          todoYuan += e.price;
+          pricedItems += 1;
+        }
+      }
+    }
+    return {
+      todoCount,
+      boughtCount,
+      soldoutCount,
+      todoYuan: Math.round(todoYuan * 100) / 100,
+      spentYuan: Math.round(spentYuan * 100) / 100,
+      pricedItems,
+    };
+  }, [allEntries]);
+
   const visibleEntries = useMemo(() => {
-    if (filter === 'todo') return allEntries.filter((e) => !e.stop.done);
+    if (filter === 'todo') return allEntries.filter((e) => e.status === 'todo');
+    if (filter === 'bought') return allEntries.filter((e) => e.status === 'bought');
+    if (filter === 'soldout') return allEntries.filter((e) => e.status === 'soldout');
     if (filter === 'works') return allEntries.filter((e) => Boolean(e.workName));
     return allEntries;
   }, [allEntries, filter]);
 
   const totalStops = plannedRoute.orderedStops.length;
-  const doneStops = plannedRoute.orderedStops.filter((s) => s.done).length;
   const totalBookmarkedWorks = plannedRoute.orderedStops.reduce(
     (n, s) => n + (s.wantedWorks?.length || 0),
     0
@@ -373,7 +526,11 @@ export const CartPreviewModal: React.FC<CartPreviewModalProps> = ({
                 逛摊购物车（按顺路顺序）
               </h2>
               <p className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {totalStops} 个摊位 · {totalBookmarkedWorks} 本记下刊物 · 已打卡 {doneStops}/{totalStops} · 点封面直接看大图
+                {totalStops} 摊 · 待买 {stats.todoCount} · 已买 {stats.boughtCount}
+                {stats.soldoutCount > 0 ? ` · 已切 ${stats.soldoutCount}` : ''}
+                {stats.pricedItems > 0
+                  ? ` · 待买预估 ¥${stats.todoYuan} / 已花 ¥${stats.spentYuan}`
+                  : ' · 点铅笔图标可记预估价与暗号备注'}
               </p>
             </div>
           </div>
@@ -401,13 +558,15 @@ export const CartPreviewModal: React.FC<CartPreviewModalProps> = ({
           </div>
         </div>
 
-        {/* Filter Bar */}
+        {/* Filter Bar + Live Budget Strip */}
         <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white/80 px-3 sm:px-4 py-2 dark:border-slate-800 dark:bg-slate-900/80 shrink-0">
           <div className="flex items-center gap-1.5 overflow-x-auto">
             {(
               [
                 { id: 'all', label: `全部 (${allEntries.length})` },
-                { id: 'todo', label: `待买 (${allEntries.filter((e) => !e.stop.done).length})` },
+                { id: 'todo', label: `待买 (${stats.todoCount})` },
+                { id: 'bought', label: `已买 (${stats.boughtCount})` },
+                ...(stats.soldoutCount > 0 ? [{ id: 'soldout' as const, label: `已切 (${stats.soldoutCount})` }] : []),
                 { id: 'works', label: `记下的本子 (${totalBookmarkedWorks})` },
               ] as const
             ).map((item) => (
@@ -425,15 +584,16 @@ export const CartPreviewModal: React.FC<CartPreviewModalProps> = ({
               </button>
             ))}
           </div>
-          {plannedRoute.totalMeters > 0 && (
-            <span className="hidden sm:inline text-[11px] font-semibold text-slate-500 dark:text-slate-400 shrink-0">
-              预计步程 ~{plannedRoute.totalMeters}m（约 {plannedRoute.totalMinutes} 分钟）
+          {stats.pricedItems > 0 && (
+            <span className="hidden md:inline-flex items-center gap-2 text-[11px] font-bold shrink-0">
+              <span className="text-rose-600 dark:text-rose-300">待买 ¥{stats.todoYuan}</span>
+              <span className="text-emerald-700 dark:text-emerald-300">已花 ¥{stats.spentYuan}</span>
             </span>
           )}
         </div>
 
         {/* Grid Body */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
           {visibleEntries.length === 0 ? (
             <div className="flex h-56 flex-col items-center justify-center gap-2 text-center">
               <ShoppingBag className="h-8 w-8 text-slate-300 dark:text-slate-600" />
@@ -441,13 +601,13 @@ export const CartPreviewModal: React.FC<CartPreviewModalProps> = ({
                 {totalStops === 0
                   ? '购物车还是空的'
                   : filter === 'todo'
-                  ? '所有目标都已打卡买齐！'
-                  : '还没有单独记下具体刊物名'}
+                  ? '所有待买目标都处理完啦！'
+                  : '当前筛选下没有条目'}
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-xs">
                 {totalStops === 0
-                  ? '在「首图宫格」点右下角 + 号，或在刊物大图预览里点「加入逛摊 / 记下这本」（快捷键 B），就会自动收进这里。'
-                  : '切换到「全部」查看已加入路线的摊位。'}
+                  ? '在「2×2 拼图」点右下角 + 号，或在刊物大图预览里点「加入逛摊 / 记下这本」（快捷键 B），就会自动收进这里。'
+                  : '点上方「全部」查看完整购物清单。'}
               </p>
             </div>
           ) : (
@@ -464,7 +624,7 @@ export const CartPreviewModal: React.FC<CartPreviewModalProps> = ({
                     onClose();
                     onLocateStop(stop);
                   }}
-                  onToggleDone={onToggleDone}
+                  onUpdateEntryMeta={onUpdateEntryMeta}
                   onRemoveEntry={handleRemoveEntry}
                 />
               ))}
