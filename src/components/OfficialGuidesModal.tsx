@@ -59,7 +59,7 @@ export const OfficialGuidesModal: React.FC<OfficialGuidesModalProps> = ({ initia
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 p-2 sm:p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 px-2 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="CP33 官方高清导览大图"
@@ -67,9 +67,9 @@ export const OfficialGuidesModal: React.FC<OfficialGuidesModalProps> = ({ initia
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex h-[92dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800 shrink-0">
-          <div className="flex items-center gap-1.5 overflow-x-auto">
+      <div className="flex h-[94dvh] sm:h-[92dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 sm:px-4 py-2 sm:py-2.5 dark:border-slate-800 shrink-0">
+          <div className="min-w-0 flex-1 flex items-center gap-1.5 overflow-x-auto">
             {OFFICIAL_GUIDES.map((g) => (
               <button
                 key={g.id}
@@ -92,18 +92,20 @@ export const OfficialGuidesModal: React.FC<OfficialGuidesModalProps> = ({ initia
             <button
               type="button"
               onClick={() => setZoomed((z) => !z)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-sky-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="inline-flex h-9 sm:h-8 items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 hover:border-sky-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              title={zoomed ? '适配宽度' : '原图放大'}
             >
               {zoomed ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-              {zoomed ? '适配宽度' : '原图放大'}
+              <span className="hidden sm:inline">{zoomed ? '适配宽度' : '原图放大'}</span>
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white"
+              className="inline-flex h-9 sm:h-8 shrink-0 items-center justify-center gap-1 rounded-xl border border-slate-300 bg-slate-100 px-3 sm:px-2.5 text-xs font-bold text-slate-800 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 active:scale-95 transition dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-rose-500/50 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
               aria-label="关闭官方导览图"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4 stroke-[2.5]" />
+              <span>关闭</span>
             </button>
           </div>
         </div>

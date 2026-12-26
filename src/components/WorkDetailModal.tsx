@@ -296,7 +296,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 p-2 sm:p-4 md:p-6 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 px-2 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:p-4 md:p-6 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={`刊物预览：${work?.name || boothLabel || '刊物'}`}
@@ -304,132 +304,143 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex h-[92dvh] md:h-[88dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-        {/* Top bar: Title + Booth Switcher + Work Switcher */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800 shrink-0">
-          <div className="min-w-0 flex items-center gap-2 flex-wrap">
+      <div className="flex h-[94dvh] sm:h-[90dvh] md:h-[88dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+        {/* Top bar: Single clean row on mobile with pinned top-right Close button; full toolbar on sm+ */}
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 sm:px-4 py-2 sm:py-2.5 dark:border-slate-800 shrink-0">
+          <div className="min-w-0 flex-1 flex items-center gap-1.5 sm:gap-2">
             {boothLabel && (
-              <span className="rounded-md bg-rose-100 px-2 py-0.5 text-xs font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+              <span className="shrink-0 rounded-md bg-rose-100 px-1.5 sm:px-2 py-0.5 text-[11px] sm:text-xs font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
                 {boothLabel}
               </span>
             )}
             {boothPositionLabel && (
-              <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              <span className="hidden md:inline-block shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                 {boothPositionLabel}
               </span>
             )}
-            <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white truncate max-w-[42vw]">
+            <h2 className="min-w-0 flex-1 text-sm sm:text-base font-black text-slate-900 dark:text-white truncate">
               {boothLoading ? '正在加载下一摊刊物…' : detail?.name || work?.name || '该摊位暂无公开刊物'}
             </h2>
+            {worksList.length > 1 && (
+              <span className="sm:hidden shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-mono font-bold text-sky-700 dark:bg-slate-800 dark:text-sky-300">
+                {currentWorkIndex + 1}/{worksList.length}
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-            {/* Direct Add-to-Route / Bookmark Work Button right inside preview! */}
-            {onBookmarkToRoute && (
-              <button
-                type="button"
-                onClick={() => onBookmarkToRoute(workTitle || undefined)}
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition border ${
-                  isWorkSaved || (inRoute && !workTitle)
-                    ? 'border-emerald-400 bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:border-emerald-500/50 dark:bg-emerald-500/20 dark:text-emerald-200'
-                    : inRoute
-                    ? 'border-sky-400 bg-sky-100 text-sky-800 hover:bg-sky-200 dark:border-sky-500/50 dark:bg-sky-500/20 dark:text-sky-200'
-                    : 'border-sky-600 bg-sky-600 text-white hover:bg-sky-700 dark:border-sky-500 dark:bg-sky-500 dark:text-slate-950'
-                }`}
-                title="加入逛展路线并记下本刊物 (快捷键 B)"
-              >
-                {isWorkSaved || (inRoute && !workTitle) ? (
-                  <>
-                    <BookmarkCheck className="h-3.5 w-3.5" />
-                    已加逛摊
-                  </>
-                ) : inRoute ? (
-                  <>
-                    <BookmarkPlus className="h-3.5 w-3.5" />
-                    记下这本
-                  </>
-                ) : (
-                  <>
-                    <BookmarkPlus className="h-3.5 w-3.5" />
-                    加入逛摊
-                  </>
-                )}
-              </button>
-            )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Desktop/Tablet toolbar (on mobile these controls live in the dedicated 44px bottom thumb bar) */}
+            <div className="hidden sm:flex items-center gap-1.5 flex-wrap">
+              {/* Direct Add-to-Route / Bookmark Work Button right inside preview! */}
+              {onBookmarkToRoute && (
+                <button
+                  type="button"
+                  onClick={() => onBookmarkToRoute(workTitle || undefined)}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition border ${
+                    isWorkSaved || (inRoute && !workTitle)
+                      ? 'border-emerald-400 bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:border-emerald-500/50 dark:bg-emerald-500/20 dark:text-emerald-200'
+                      : inRoute
+                      ? 'border-sky-400 bg-sky-100 text-sky-800 hover:bg-sky-200 dark:border-sky-500/50 dark:bg-sky-500/20 dark:text-sky-200'
+                      : 'border-sky-600 bg-sky-600 text-white hover:bg-sky-700 dark:border-sky-500 dark:bg-sky-500 dark:text-slate-950'
+                  }`}
+                  title="加入逛展路线并记下本刊物 (快捷键 B)"
+                >
+                  {isWorkSaved || (inRoute && !workTitle) ? (
+                    <>
+                      <BookmarkCheck className="h-3.5 w-3.5" />
+                      已加逛摊
+                    </>
+                  ) : inRoute ? (
+                    <>
+                      <BookmarkPlus className="h-3.5 w-3.5" />
+                      记下这本
+                    </>
+                  ) : (
+                    <>
+                      <BookmarkPlus className="h-3.5 w-3.5" />
+                      加入逛摊
+                    </>
+                  )}
+                </button>
+              )}
 
-            {/* Rapid Work Prev / Next */}
-            {worksList.length > 0 && onSelectWorkIndex && (
-              <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 overflow-hidden dark:border-slate-700 dark:bg-slate-800">
-                <button
-                  type="button"
-                  disabled={!hasPrevWork}
-                  onClick={() => onSelectWorkIndex(currentWorkIndex - 1)}
-                  className="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-sky-100 hover:text-sky-800 disabled:opacity-35 dark:text-slate-200 dark:hover:bg-slate-700"
-                  title="上一件刊物 (↑)"
-                >
-                  <ChevronUp className="h-3.5 w-3.5" />
-                  上刊
-                </button>
-                <span className="border-x border-slate-200 px-2 py-1 text-[11px] font-mono font-bold text-sky-700 dark:border-slate-700 dark:text-sky-300">
-                  {currentWorkIndex + 1}/{worksList.length}
-                </span>
-                <button
-                  type="button"
-                  disabled={!hasNextWork}
-                  onClick={() => onSelectWorkIndex(currentWorkIndex + 1)}
-                  className="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-sky-100 hover:text-sky-800 disabled:opacity-35 dark:text-slate-200 dark:hover:bg-slate-700"
-                  title="下一件刊物 (↓)"
-                >
-                  下刊
-                  <ChevronDown className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
+              {/* Rapid Work Prev / Next */}
+              {worksList.length > 0 && onSelectWorkIndex && (
+                <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 overflow-hidden dark:border-slate-700 dark:bg-slate-800">
+                  <button
+                    type="button"
+                    disabled={!hasPrevWork}
+                    onClick={() => onSelectWorkIndex(currentWorkIndex - 1)}
+                    className="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-sky-100 hover:text-sky-800 disabled:opacity-35 dark:text-slate-200 dark:hover:bg-slate-700"
+                    title="上一件刊物 (↑)"
+                  >
+                    <ChevronUp className="h-3.5 w-3.5" />
+                    上刊
+                  </button>
+                  <span className="border-x border-slate-200 px-2 py-1 text-[11px] font-mono font-bold text-sky-700 dark:border-slate-700 dark:text-sky-300">
+                    {currentWorkIndex + 1}/{worksList.length}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!hasNextWork}
+                    onClick={() => onSelectWorkIndex(currentWorkIndex + 1)}
+                    className="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-sky-100 hover:text-sky-800 disabled:opacity-35 dark:text-slate-200 dark:hover:bg-slate-700"
+                    title="下一件刊物 (↓)"
+                  >
+                    下刊
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
 
-            {/* Rapid Booth Prev / Next */}
-            {(onPrevBooth || onNextBooth) && (
-              <div className="inline-flex items-center rounded-lg border border-emerald-300 bg-emerald-50 overflow-hidden dark:border-emerald-500/40 dark:bg-emerald-950/40">
-                <button
-                  type="button"
-                  disabled={!hasPrevBooth}
-                  onClick={onPrevBooth}
-                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-35 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
-                  title="跳到上一个摊位 ( [ )"
-                >
-                  <SkipBack className="h-3.5 w-3.5" />
-                  上一摊
-                </button>
-                <button
-                  type="button"
-                  disabled={!hasNextBooth}
-                  onClick={onNextBooth}
-                  className="inline-flex items-center gap-1 border-l border-emerald-300 px-2 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-35 dark:border-emerald-500/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
-                  title="跳到下一个摊位 ( ] )"
-                >
-                  下一摊
-                  <SkipForward className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
+              {/* Rapid Booth Prev / Next */}
+              {(onPrevBooth || onNextBooth) && (
+                <div className="inline-flex items-center rounded-lg border border-emerald-300 bg-emerald-50 overflow-hidden dark:border-emerald-500/40 dark:bg-emerald-950/40">
+                  <button
+                    type="button"
+                    disabled={!hasPrevBooth}
+                    onClick={onPrevBooth}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-35 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+                    title="跳到上一个摊位 ( [ )"
+                  >
+                    <SkipBack className="h-3.5 w-3.5" />
+                    上一摊
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!hasNextBooth}
+                    onClick={onNextBooth}
+                    className="inline-flex items-center gap-1 border-l border-emerald-300 px-2 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-35 dark:border-emerald-500/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+                    title="跳到下一个摊位 ( ] )"
+                  >
+                    下一摊
+                    <SkipForward className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
 
-            {work?.cppUrl && (
-              <a
-                href={work.cppUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-              >
-                CPP原站
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            )}
+              {work?.cppUrl && (
+                <a
+                  href={work.cppUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                >
+                  CPP原站
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+
+            {/* Always-pinned, high-contrast top-right Close button (large thumb target on mobile) */}
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white"
+              className="inline-flex h-9 sm:h-8 shrink-0 items-center justify-center gap-1 rounded-xl border border-slate-300 bg-slate-100 px-3 sm:px-2.5 text-xs font-bold text-slate-800 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 active:scale-95 transition dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-rose-500/50 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
               aria-label="关闭刊物预览"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4 stroke-[2.5]" />
+              <span>关闭</span>
             </button>
           </div>
         </div>
