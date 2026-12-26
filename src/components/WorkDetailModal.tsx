@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookmarkCheck,
@@ -59,6 +59,31 @@ const SELL_STATUS_LABEL: Record<number, { text: string; cls: string }> = {
   5: { text: '无料/展示', cls: 'bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300' },
 };
 
+function mergeWorkFallback(detail: WorkDetail, fallback: LiveWork | null): WorkDetail {
+  if (!fallback) return detail;
+  const images = [...(detail.images || [])];
+  if (fallback.cover && !images.includes(fallback.cover)) {
+    images.unshift(fallback.cover);
+  }
+  if (Array.isArray(fallback.samplePics)) {
+    for (const u of fallback.samplePics) {
+      if (u && !images.includes(u)) images.push(u);
+    }
+  }
+  const extras =
+    detail.extras && detail.extras.length > 0
+      ? detail.extras
+      : Array.isArray(fallback.extras)
+        ? fallback.extras.filter((ex) => ex?.name && ex?.value)
+        : [];
+  return {
+    ...detail,
+    cover: detail.cover || fallback.cover || '',
+    images,
+    extras,
+  };
+}
+
 function parseRawDetail(r: any, fallback: LiveWork): WorkDetail {
   const cover = String(r?.webCoverPicUrl || r?.coverPicUrl || fallback.cover || '').trim();
   const images: string[] = [];
@@ -69,12 +94,22 @@ function parseRawDetail(r: any, fallback: LiveWork): WorkDetail {
       if (u && !images.includes(u)) images.push(u);
     }
   }
+  if (Array.isArray(fallback.samplePics)) {
+    for (const u of fallback.samplePics) {
+      if (u && !images.includes(u)) images.push(u);
+    }
+  }
   const extras: Array<{ name: string; value: string }> = [];
   if (Array.isArray(r?.doujinshiExtraList)) {
     for (const ex of r.doujinshiExtraList) {
       const name = String(ex?.extraName || '').trim();
       const value = String(ex?.extraContent || '').trim();
       if (name && value) extras.push({ name, value });
+    }
+  }
+  if (extras.length === 0 && Array.isArray(fallback.extras)) {
+    for (const ex of fallback.extras) {
+      if (ex?.name && ex?.value) extras.push(ex);
     }
   }
   const authors: string[] = [];
@@ -151,7 +186,8 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
       return;
     }
     if (!work.id || detailCache.has(work.id)) {
-      setDetail(detailCache.get(work.id) || null);
+      const cached = detailCache.get(work.id) || null;
+      setDetail(cached ? mergeWorkFallback(cached, work) : null);
       setLoading(false);
       return;
     }
@@ -164,13 +200,14 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
       .then((data) => {
         if (cancelled) return;
         if (data?.ok && data.detail) {
-          detailCache.set(work.id, data.detail);
-          if (typeof data.detail.hotCount === 'number') {
-            setCachedWorkHeat(work.id, data.detail.hotCount);
+          const merged = mergeWorkFallback(data.detail, work);
+          detailCache.set(work.id, merged);
+          if (typeof merged.hotCount === 'number') {
+            setCachedWorkHeat(work.id, merged.hotCount);
           }
-          setDetail(data.detail);
+          setDetail(merged);
         } else if (data?.result) {
-          const parsed = parseRawDetail(data.result, work);
+          const parsed = mergeWorkFallback(parseRawDetail(data.result, work), work);
           detailCache.set(work.id, parsed);
           if (typeof parsed.hotCount === 'number') {
             setCachedWorkHeat(work.id, parsed.hotCount);
@@ -188,14 +225,28 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
     };
   }, [work]);
 
-  const images = detail?.images?.length ? detail.images : work?.cover ? [work.cover] : [];
+  const images = useMemo(() => {
+    const out: string[] = [];
+    const pushUnique = (u?: string) => {
+      if (u && !out.includes(u)) out.push(u);
+    };
+    if (detail?.images?.length) {
+      detail.images.forEach(pushUnique);
+    } else if (work?.cover) {
+      pushUnique(work.cover);
+    }
+    if (work?.samplePics?.length) {
+      work.samplePics.forEach(pushUnique);
+    }
+    return out;
+  }, [detail?.images, work?.cover, work?.samplePics]);
   const activeImg = images[imgIdx] || images[0] || '';
   const workTitle = detail?.name || work?.name || '';
   const isWorkSaved = Boolean(inRoute && workTitle && wantedWorks.includes(workTitle));
   const intro = detail?.intro || work?.intro || '';
   const authors = detail?.authors?.length ? detail.authors : work?.authors || [];
   const tags = detail?.tags?.length ? detail.tags : work?.tags || [];
-  const extras = detail?.extras || [];
+  const extras = detail?.extras?.length ? detail.extras : work?.extras || [];
   const sellStatus = detail?.sellStatus ?? work?.saleStatus ?? null;
   const statusBadge = sellStatus !== null && sellStatus !== undefined ? SELL_STATUS_LABEL[sellStatus] : null;
 

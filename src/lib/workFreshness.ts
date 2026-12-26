@@ -26,8 +26,9 @@ export function isExplicitCp33Work(work: LiveWork): boolean {
   );
 }
 
-/** True when a work is tagged CP33 OR created/updated in the CP33 prep window (2026-09..12 or id>=1,840,000) and not marked sold-out */
+/** True when a work is officially registered under CP33, tagged CP33, OR created/updated in the CP33 prep window */
 export function isCp33RecentWork(work: LiveWork): boolean {
+  if (work.confirmedCp33 === true) return work.saleStatus !== 2;
   if (isExplicitCp33Work(work)) return true;
   if (work.saleStatus === 2) return false;
   const ym = parseCoverYearMonth(work.cover);
@@ -48,6 +49,12 @@ export interface WorkFreshnessBadge {
 export function getWorkFreshnessBadge(work: LiveWork): WorkFreshnessBadge | null {
   if (work.saleStatus === 2) {
     return { kind: 'soldout', label: '已完售' };
+  }
+  if (work.source === 'sample') {
+    return { kind: 'cp33', label: 'CP33试阅' };
+  }
+  if (work.confirmedCp33 === true) {
+    return { kind: 'cp33', label: 'CP33参展' };
   }
   if (isExplicitCp33Work(work)) {
     return { kind: 'cp33', label: 'CP33' };

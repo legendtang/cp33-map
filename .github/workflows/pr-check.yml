@@ -44,8 +44,13 @@ jobs:
             const sections = JSON.parse(fs.readFileSync("public/data/sections.json", "utf8"));
             const booths = JSON.parse(fs.readFileSync("public/data/booths.json", "utf8"));
             const extra = JSON.parse(fs.readFileSync("public/data/venue-extra.json", "utf8"));
+            const commercial = JSON.parse(fs.readFileSync("public/data/commercial-extra.json", "utf8"));
+            const samples = JSON.parse(fs.readFileSync("public/data/cp33-samples.json", "utf8"));
             if (sections.length < 500) throw new Error("Unexpected sections count: " + sections.length);
             if (booths.length < 10000) throw new Error("Unexpected booths count: " + booths.length);
             if (!Array.isArray(extra.activities) || extra.activities.length < 100) throw new Error("Unexpected activities");
-            console.log(`Dataset OK: ${sections.length} sections, ${booths.length} booths, ${extra.activities.length} activities`);
+            if (!commercial.tiers || Object.keys(commercial.tiers).length < 200) throw new Error("Unexpected commercial tiers");
+            if (!commercial.bookingsByBooth || Object.keys(commercial.bookingsByBooth).length < 5) throw new Error("Unexpected commercial bookings");
+            if (!samples.byBooth || Object.keys(samples.byBooth).length < 100) throw new Error("Unexpected cp33 samples");
+            console.log(`Dataset OK: ${sections.length} sections, ${booths.length} booths, ${extra.activities.length} activities, ${commercial.totalSessions} commercial sessions, ${samples.totalWorks} sample works`);
           '

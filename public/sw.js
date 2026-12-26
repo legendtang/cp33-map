@@ -1,8 +1,8 @@
 // CP33 Map Service Worker — Offline-capable inside crowded convention halls while keeping updates fast
-const CACHE_SHELL = 'cp33-shell-v3.10';
-const CACHE_DATA = 'cp33-data-v3.10';
-const CACHE_API = 'cp33-api-v3.10';
-const CACHE_MEDIA = 'cp33-media-v3.10';
+const CACHE_SHELL = 'cp33-shell-v3.11';
+const CACHE_DATA = 'cp33-data-v3.11';
+const CACHE_API = 'cp33-api-v3.11';
+const CACHE_MEDIA = 'cp33-media-v3.11';
 const ACTIVE_CACHES = new Set([CACHE_SHELL, CACHE_DATA, CACHE_API, CACHE_MEDIA]);
 
 const PRECACHE_URLS = [
@@ -14,6 +14,8 @@ const PRECACHE_URLS = [
   '/data/sections.json',
   '/data/booths.json',
   '/data/venue-extra.json',
+  '/data/commercial-extra.json',
+  '/data/cp33-samples.json',
 ];
 
 self.addEventListener('install', (event) => {

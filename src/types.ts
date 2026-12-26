@@ -97,6 +97,65 @@ export interface ActivityItem {
   extra?: string;
 }
 
+export interface CommercialBookingSession {
+  id: number;
+  group: string;
+  boothId: number;
+  boothName: string;
+  projectName: string;
+  location: string;
+  timeText: string;
+  bookingOpenTime: string;
+  detail: string;
+  cover: string;
+  tags: string[];
+  minAge: number | null;
+  maxAge: number | null;
+  genderLimit: number;
+  remainQuota: number | null;
+}
+
+export interface CommercialBoothBookingGroup {
+  boothCode: string;
+  locationRaw: string;
+  projects: string[];
+  covers: string[];
+  sessions: CommercialBookingSession[];
+}
+
+export interface CommercialExtraData {
+  eventMainId: number;
+  updatedAt: string;
+  source: string;
+  groups: Array<{ id: number; name: string }>;
+  totalSessions: number;
+  bookingBoothCount: number;
+  commercialBoothCount: number;
+  tiers: Record<string, string>;
+  bookingsByBooth: Record<string, CommercialBoothBookingGroup>;
+}
+
+export interface Cp33SampleWork {
+  id: number;
+  title: string;
+  desc: string;
+  cover: string;
+  previews: string[];
+  tags: string[];
+  inter: string;
+  author: string;
+  wannaBuy: number;
+  hotPick?: boolean;
+}
+
+export interface Cp33SamplesData {
+  eventMainId: number;
+  updatedAt: string;
+  totalWorks: number;
+  totalBooths: number;
+  byBooth: Record<string, Cp33SampleWork[]>;
+}
+
 export interface LiveWork {
   id: number;
   name: string;
@@ -108,6 +167,16 @@ export interface LiveWork {
   saleStatus: number | null;
   authors: string[];
   cppUrl: string;
+  /** True when directly confirmed under CP33 sub_event_id=8244 / official CP33 sample list */
+  confirmedCp33?: boolean;
+  /** Data source marker */
+  source?: 'event' | 'history' | 'sample';
+  /** Extra specs/prices when enriched by auth endpoint */
+  extras?: Array<{ name: string; value: string }>;
+  /** Extra preview pages (from official CP33 samples or auth endpoint) */
+  samplePics?: string[];
+  /** Official CP33 wannaBuy count when available */
+  wannaBuy?: number;
 }
 
 export interface WorkDetail {

@@ -36,7 +36,9 @@ import {
 import type {
   ActivityItem,
   ArrivalOrigin,
+  CommercialExtraData,
   CompactBooth,
+  Cp33SamplesData,
   EntryTicketMode,
   HallKey,
   ObstacleRect,
@@ -89,6 +91,8 @@ export default function App() {
   const [obstacles, setObstacles] = useState<ObstacleRect[]>([]);
   const [services, setServices] = useState<ServicePoint[]>([]);
   const [activities, setActivities] = useState<ActivityItem[]>([]);
+  const [commercialExtra, setCommercialExtra] = useState<CommercialExtraData | null>(null);
+  const [cp33Samples, setCp33Samples] = useState<Cp33SamplesData | null>(null);
 
   // Default to full All-IP explorer so users can immediately filter across ALL IPs
   const [tab, setTab] = useState<SidebarTab>('ips');
@@ -337,14 +341,22 @@ export default function App() {
         if (!r.ok) throw new Error(`venue-extra.json HTTP ${r.status}`);
         return r.json();
       }),
+      fetch('/data/commercial-extra.json')
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch('/data/cp33-samples.json')
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
     ])
-      .then(([secData, boothData, extraData]) => {
+      .then(([secData, boothData, extraData, comExtraData, samplesData]) => {
         if (cancelled) return;
         setSections(secData);
         setBooths(boothData);
         setObstacles(extraData.obstacles || []);
         setServices(extraData.services || []);
         setActivities(extraData.activities || []);
+        setCommercialExtra(comExtraData || null);
+        setCp33Samples(samplesData || null);
         setLoading(false);
       })
       .catch((err) => {
@@ -1628,6 +1640,8 @@ export default function App() {
                                     <BoothCoverGrid
                                       booths={allGroupBooths.slice(0, 18)}
                                       sections={sections}
+                                      commercialExtra={commercialExtra}
+                                      cp33Samples={cp33Samples}
                                       routeBoothSet={routeBoothSet}
                                       layout="sidebar"
                                       showInlineRotateBar
@@ -1827,6 +1841,8 @@ export default function App() {
                           <BoothCoverGrid
                             booths={searchResults.booths.slice(0, 60).map((x) => x.booth)}
                             sections={sections}
+                            commercialExtra={commercialExtra}
+                            cp33Samples={cp33Samples}
                             routeBoothSet={routeBoothSet}
                             layout="sidebar"
                             showInlineRotateBar
@@ -1969,6 +1985,7 @@ export default function App() {
             {tab === 'activities' && (
               <ActivitiesPanel
                 activities={activities}
+                commercialExtra={commercialExtra}
                 boothByCode={searchIndex.boothByCode}
                 onLocateBooth={locateBooth}
                 onAddBoothToRoute={addBoothToRoute}
@@ -2079,6 +2096,8 @@ export default function App() {
               booth={selectedBooth}
               section={sections[selectedBooth.si]}
               activities={activities}
+              commercialExtra={commercialExtra}
+              boothSamples={cp33Samples?.byBooth?.[selectedBooth.c]}
               inRoute={routeBoothSet.has(selectedBooth.c)}
               isRouteStart={
                 routeStart.kind === 'booth' && routeStart.boothCode === selectedBooth.c
@@ -2182,6 +2201,8 @@ export default function App() {
           subtitle={coverGallery.subtitle}
           booths={coverGallery.booths}
           sections={sections}
+          commercialExtra={commercialExtra}
+          cp33Samples={cp33Samples}
           routeBoothSet={routeBoothSet}
           onOpenBooth={locateBooth}
           onOpenWorkPreview={openBoothWorkPreview}
