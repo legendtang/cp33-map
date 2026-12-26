@@ -479,6 +479,25 @@ export default function App() {
     };
   }, [tab, query, liveSearchOrderBy]);
 
+  const resolveLiveWorkBooth = useCallback(
+    (w: LiveSearchWork): CompactBooth | undefined => {
+      const raw = (w.boothCode || '').trim().toUpperCase();
+      if (raw) {
+        const direct = searchIndex.boothByCode.get(raw);
+        if (direct) return direct;
+        const tokens = raw.match(/CP[ABCGS]\d{2}|[壹贰叁肆伍陆捌][A-Z甲乙丙丁戊己庚辛壬癸]\d{1,3}|创\d{1,3}|游[A-Z]?\d{1,3}/g);
+        if (tokens) {
+          for (const tok of tokens) {
+            const hit = searchIndex.boothByCode.get(tok);
+            if (hit) return hit;
+          }
+        }
+      }
+      return w.circleId ? searchIndex.boothByCircle.get(w.circleId) : undefined;
+    },
+    [searchIndex]
+  );
+
   const loadMoreLiveSearchWorks = useCallback(async () => {
     const q = query.trim();
     if (!q || liveSearchLoadingMore || !liveSearchHasMore) return;
@@ -2151,17 +2170,11 @@ export default function App() {
                             {liveSearchWorks
                               .filter((w) => {
                                 if (hallFilter === 'ALL') return true;
-                                const b = w.boothCode
-                                  ? searchIndex.boothByCode.get(w.boothCode.toUpperCase())
-                                  : undefined;
+                                const b = resolveLiveWorkBooth(w);
                                 return b ? b.h === hallFilter : true;
                               })
                               .map((w, idx, filteredList) => {
-                                const matchedBooth =
-                                  (w.boothCode
-                                    ? searchIndex.boothByCode.get(w.boothCode.toUpperCase())
-                                    : undefined) ||
-                                  (w.circleId ? searchIndex.boothByCircle.get(w.circleId) : undefined);
+                                const matchedBooth = resolveLiveWorkBooth(w);
                                 const isSaved = Boolean(
                                   matchedBooth &&
                                     routeStopByCode.get(matchedBooth.c)?.wantedWorks?.includes(w.name)
@@ -2191,25 +2204,12 @@ export default function App() {
                                           })),
                                           index: idx,
                                           boothLabels: filteredList.map((item) => {
-                                            const b =
-                                              (item.boothCode
-                                                ? searchIndex.boothByCode.get(item.boothCode.toUpperCase())
-                                                : undefined) ||
-                                              (item.circleId
-                                                ? searchIndex.boothByCircle.get(item.circleId)
-                                                : undefined);
+                                            const b = resolveLiveWorkBooth(item);
                                             return b
                                               ? `${b.c} · ${b.sn || HALL_BY_KEY[b.h].shortLabel}`
                                               : item.boothCode || item.circleName || undefined;
                                           }),
-                                          booths: filteredList.map((item) =>
-                                            (item.boothCode
-                                              ? searchIndex.boothByCode.get(item.boothCode.toUpperCase())
-                                              : undefined) ||
-                                            (item.circleId
-                                              ? searchIndex.boothByCircle.get(item.circleId)
-                                              : undefined)
-                                          ),
+                                          booths: filteredList.map((item) => resolveLiveWorkBooth(item)),
                                         });
                                       }}
                                       className="flex items-center gap-2 min-w-0 flex-1 text-left"
