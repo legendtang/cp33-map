@@ -44,11 +44,6 @@ export type ParseImportResult =
   | { ok: true; source: 'link' | 'json'; data: DecodedPlan }
   | { ok: false; error: string };
 
-const MAX_STOPS = 500;
-const MAX_WANTED_PER_STOP = 12;
-const MAX_IPS = 150;
-const MAX_SECS = 250;
-
 function normalizeEntryMode(val: unknown): EntryTicketMode {
   return val === 'vip' || val === 'coser' || val === 'regular' ? val : 'regular';
 }
@@ -62,7 +57,6 @@ function normalizeWanted(val: unknown): string[] {
     if (!s || seen.has(s)) continue;
     seen.add(s);
     out.push(s);
-    if (out.length >= MAX_WANTED_PER_STOP) break;
   }
   return out;
 }
@@ -78,7 +72,6 @@ function normalizeIpIds(val: unknown, validIpIds?: Set<string>): string[] {
     if (validIpIds && !validIpIds.has(s)) continue;
     seen.add(s);
     out.push(s);
-    if (out.length >= MAX_IPS) break;
   }
   return out;
 }
@@ -92,7 +85,6 @@ function normalizeSectionIndices(val: unknown, maxLen: number): number[] {
     if (!Number.isInteger(n) || n < 0 || n >= maxLen || seen.has(n)) continue;
     seen.add(n);
     out.push(n);
-    if (out.length >= MAX_SECS) break;
   }
   return out;
 }
@@ -128,20 +120,14 @@ export function encodePlanHash(
   selectedIpIds: Iterable<string> = [],
   selectedSectionIndices: Iterable<number> = []
 ): string {
-  const ips = Array.from(new Set(Array.from(selectedIpIds).filter((x) => typeof x === 'string' && x.trim()))).slice(
-    0,
-    MAX_IPS
-  );
-  const secs = Array.from(new Set(Array.from(selectedSectionIndices).filter((n) => Number.isInteger(n) && n >= 0))).slice(
-    0,
-    MAX_SECS
-  );
+  const ips = Array.from(new Set(Array.from(selectedIpIds).filter((x) => typeof x === 'string' && x.trim())));
+  const secs = Array.from(new Set(Array.from(selectedSectionIndices).filter((n) => Number.isInteger(n) && n >= 0)));
   const payload: CompactSyncPayload = {
     v: 2,
     m: entryMode,
-    s: stops.slice(0, MAX_STOPS).map((st) =>
+    s: stops.map((st) =>
       st.wantedWorks && st.wantedWorks.length > 0
-        ? [st.boothCode, st.done ? 1 : 0, st.wantedWorks.slice(0, MAX_WANTED_PER_STOP)]
+        ? [st.boothCode, st.done ? 1 : 0, normalizeWanted(st.wantedWorks)]
         : [st.boothCode, st.done ? 1 : 0]
     ),
     ...(ips.length > 0 ? { ips } : {}),
@@ -192,7 +178,7 @@ export function decodePlanHash(
     const seen = new Set<string>();
     let skippedBooths = 0;
 
-    for (let i = 0; i < parsed.s.length && stops.length < MAX_STOPS; i++) {
+    for (let i = 0; i < parsed.s.length; i++) {
       const entry = parsed.s[i];
       if (!Array.isArray(entry) || typeof entry[0] !== 'string') continue;
       const code = entry[0].trim().toUpperCase();
@@ -232,13 +218,13 @@ export function exportBackupJson(params: {
     selectedSectionIndices: Array.from(
       new Set(Array.from(params.selectedSectionIndices).filter((n) => Number.isInteger(n) && n >= 0))
     ),
-    stops: params.stops.slice(0, MAX_STOPS).map((st) => ({
+    stops: params.stops.map((st) => ({
       boothCode: st.boothCode,
       hall: st.hall,
       shopName: st.shopName || st.circleName || '',
       ip: st.ip,
       done: Boolean(st.done),
-      wantedWorks: st.wantedWorks && st.wantedWorks.length > 0 ? st.wantedWorks.slice(0, MAX_WANTED_PER_STOP) : [],
+      wantedWorks: st.wantedWorks && st.wantedWorks.length > 0 ? normalizeWanted(st.wantedWorks) : [],
     })),
   };
   return JSON.stringify(payload, null, 2);
@@ -284,7 +270,7 @@ export function parseBackupInput(
           const stops: RouteStop[] = [];
           const seen = new Set<string>();
           let skippedBooths = 0;
-          for (let i = 0; i < obj.s.length && stops.length < MAX_STOPS; i++) {
+          for (let i = 0; i < obj.s.length; i++) {
             const entry = obj.s[i];
             if (!Array.isArray(entry) || typeof entry[0] !== 'string') continue;
             const code = entry[0].trim().toUpperCase();
@@ -319,7 +305,7 @@ export function parseBackupInput(
       const seen = new Set<string>();
       let skippedBooths = 0;
 
-      for (let i = 0; i < rawStops.length && stops.length < MAX_STOPS; i++) {
+      for (let i = 0; i < rawStops.length; i++) {
         const item = rawStops[i];
         if (!item || typeof item !== 'object') continue;
         const rec = item as Record<string, unknown>;
