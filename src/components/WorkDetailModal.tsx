@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type { LiveWork, WorkDetail } from '../types';
+import { setCachedWorkHeat } from '../lib/workHeatCache';
 
 interface WorkDetailModalProps {
   /** Current work to preview (null when switching to a booth that is loading or has 0 works) */
@@ -155,10 +156,16 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
         if (cancelled) return;
         if (data?.ok && data.detail) {
           detailCache.set(work.id, data.detail);
+          if (typeof data.detail.hotCount === 'number') {
+            setCachedWorkHeat(work.id, data.detail.hotCount);
+          }
           setDetail(data.detail);
         } else if (data?.result) {
           const parsed = parseRawDetail(data.result, work);
           detailCache.set(work.id, parsed);
+          if (typeof parsed.hotCount === 'number') {
+            setCachedWorkHeat(work.id, parsed.hotCount);
+          }
           setDetail(parsed);
         }
       })

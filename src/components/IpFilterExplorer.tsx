@@ -13,7 +13,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import type { CompactBooth, HallKey, SectionInfo } from '../types';
+import type { CompactBooth, HallKey, LiveWork, SectionInfo } from '../types';
 import {
   BROAD_CATEGORIES,
   type BroadCategory,
@@ -37,6 +37,7 @@ interface IpFilterExplorerProps {
   onToggleSection: (sectionIndex: number) => void;
   onClearSelection: () => void;
   onLocateBooth: (booth: CompactBooth) => void;
+  onOpenWorkPreview: (booth: CompactBooth, works: LiveWork[], index: number) => void;
   onToggleBoothInRoute: (booth: CompactBooth) => void;
   onOpenMapWithFilter: (targetHall: HallKey | null) => void;
   onAddIpCentroidToRoute: (group: IpGroup) => void;
@@ -58,6 +59,7 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
   onToggleSection,
   onClearSelection,
   onLocateBooth,
+  onOpenWorkPreview,
   onToggleBoothInRoute,
   onOpenMapWithFilter,
   onAddIpCentroidToRoute,
@@ -359,7 +361,9 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
               sections={sections}
               routeBoothSet={routeBoothSet}
               layout="sidebar"
+              showInlineRotateBar
               onOpenBooth={onLocateBooth}
+              onOpenWorkPreview={onOpenWorkPreview}
               onToggleRoute={onToggleBoothInRoute}
             />
           ) : (
@@ -706,7 +710,9 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
                             sections={sections}
                             routeBoothSet={routeBoothSet}
                             layout="sidebar"
+                            showInlineRotateBar
                             onOpenBooth={onLocateBooth}
+                            onOpenWorkPreview={onOpenWorkPreview}
                             onToggleRoute={onToggleBoothInRoute}
                           />
                         ) : (

@@ -5,6 +5,7 @@ import {
   BookOpen,
   ExternalLink,
   Eye,
+  Flame,
   Gift,
   LayoutGrid,
   List,
@@ -22,6 +23,7 @@ import {
 import type { ActivityItem, CompactBooth, LiveWork, SectionInfo } from '../types';
 import { HALL_BY_KEY, translateBoothCode } from '../lib/venue';
 import { fetchCircleWorks, getCachedCircleWorks } from '../lib/circleWorksCache';
+import { formatHeatCount, getCachedWorkHeat, requestWorkHeats } from '../lib/workHeatCache';
 import { WorkDetailModal } from './WorkDetailModal';
 
 interface BoothDetailSheetProps {
@@ -69,6 +71,8 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [workFilter, setWorkFilter] = useState('');
   const [worksViewMode, setWorksViewMode] = useState<'grid' | 'list'>('grid');
+  const [sortByHeat, setSortByHeat] = useState(false);
+  const [workHeats, setWorkHeats] = useState<Record<number, number>>({});
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewWorkIdx, setPreviewWorkIdx] = useState(0);
 
@@ -120,17 +124,45 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
     };
   }, [booth.cid]);
 
+  const worksIdsKey = works.map((w) => w.id).join(',');
+  useEffect(() => {
+    const ids = works.map((w) => w.id).filter((id) => id > 0);
+    if (ids.length === 0) return;
+
+    const initial: Record<number, number> = {};
+    for (const id of ids) {
+      const h = getCachedWorkHeat(id);
+      if (h !== undefined) initial[id] = h;
+    }
+    if (Object.keys(initial).length > 0) {
+      setWorkHeats((prev) => ({ ...prev, ...initial }));
+    }
+
+    return requestWorkHeats(ids, (id, hot) => {
+      setWorkHeats((prev) => (prev[id] === hot ? prev : { ...prev, [id]: hot }));
+    });
+  }, [worksIdsKey]);
+
   const filteredWorks = useMemo(() => {
     const q = workFilter.trim().toLowerCase();
-    if (!q) return works;
-    return works.filter(
-      (w) =>
-        w.name.toLowerCase().includes(q) ||
-        w.type.toLowerCase().includes(q) ||
-        w.theme.toLowerCase().includes(q) ||
-        w.tags.some((t) => t.toLowerCase().includes(q))
-    );
-  }, [works, workFilter]);
+    const base = !q
+      ? works
+      : works.filter(
+          (w) =>
+            w.name.toLowerCase().includes(q) ||
+            w.type.toLowerCase().includes(q) ||
+            w.theme.toLowerCase().includes(q) ||
+            w.tags.some((t) => t.toLowerCase().includes(q))
+        );
+    if (!sortByHeat) return base;
+    return base
+      .slice()
+      .sort(
+        (a, b) =>
+          (workHeats[b.id] ?? getCachedWorkHeat(b.id) ?? -1) -
+          (workHeats[a.id] ?? getCachedWorkHeat(a.id) ?? -1)
+      );
+  }, [works, workFilter, sortByHeat, workHeats]);
 
   // Keyboard shortcuts when BoothDetailSheet is open (and fullscreen modal is closed):
   // Enter -> instantly open first publication in fullscreen preview
@@ -338,32 +370,47 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
             </div>
             <div className="flex items-center gap-1.5">
               {filteredWorks.length > 0 && (
-                <div className="inline-flex rounded-lg border border-slate-200 bg-white overflow-hidden dark:border-slate-700 dark:bg-slate-800">
+                <>
                   <button
                     type="button"
-                    onClick={() => setWorksViewMode('grid')}
-                    className={`inline-flex items-center gap-0.5 px-2 py-0.5 text-[10px] font-bold ${
-                      worksViewMode === 'grid'
-                        ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
-                        : 'text-slate-600 dark:text-slate-300'
+                    onClick={() => setSortByHeat((v) => !v)}
+                    className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-0.5 text-[10px] font-bold transition ${
+                      sortByHeat
+                        ? 'border-amber-500 bg-amber-500 text-slate-950'
+                        : 'border-slate-200 bg-white text-slate-600 hover:border-amber-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                     }`}
+                    title="按 CPP 刊物热度从高到低排序"
                   >
-                    <LayoutGrid className="h-3 w-3" />
-                    首图
+                    <Flame className="h-3 w-3" />
+                    {sortByHeat ? '热度↓' : '热度'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setWorksViewMode('list')}
-                    className={`inline-flex items-center gap-0.5 px-2 py-0.5 text-[10px] font-bold ${
-                      worksViewMode === 'list'
-                        ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
-                        : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    <List className="h-3 w-3" />
-                    列表
-                  </button>
-                </div>
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-white overflow-hidden dark:border-slate-700 dark:bg-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setWorksViewMode('grid')}
+                      className={`inline-flex items-center gap-0.5 px-2 py-0.5 text-[10px] font-bold ${
+                        worksViewMode === 'grid'
+                          ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <LayoutGrid className="h-3 w-3" />
+                      首图
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWorksViewMode('list')}
+                      className={`inline-flex items-center gap-0.5 px-2 py-0.5 text-[10px] font-bold ${
+                        worksViewMode === 'list'
+                          ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <List className="h-3 w-3" />
+                      列表
+                    </button>
+                  </div>
+                </>
               )}
               {booth.cid && (
                 <a
@@ -414,6 +461,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 {filteredWorks.map((w, idx) => {
                   const saved = Boolean(inRoute && w.name && wantedWorks.includes(w.name));
+                  const hot = workHeats[w.id] ?? getCachedWorkHeat(w.id);
                   return (
                     <div
                       key={w.id || w.name}
@@ -453,6 +501,12 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
                         {saved && (
                           <span className="absolute right-1.5 top-1.5 rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
                             已记
+                          </span>
+                        )}
+                        {typeof hot === 'number' && hot > 0 && (
+                          <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-md bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 backdrop-blur-xs shadow-xs">
+                            <Flame className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
+                            {formatHeatCount(hot)}
                           </span>
                         )}
                       </button>
@@ -542,6 +596,12 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
                       </span>
                     </div>
                     <div className="flex flex-wrap gap-1">
+                      {(workHeats[w.id] ?? getCachedWorkHeat(w.id) ?? 0) > 0 && (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                          <Flame className="h-2.5 w-2.5 fill-current" />
+                          {formatHeatCount(workHeats[w.id] ?? getCachedWorkHeat(w.id) ?? 0)}
+                        </span>
+                      )}
                       {w.type && (
                         <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
                           {w.type}
