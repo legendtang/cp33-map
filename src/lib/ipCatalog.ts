@@ -69,6 +69,19 @@ export interface IpGroup {
 
 const HALL_ORDER: HallKey[] = ['壹', '贰', '叁', '肆', '伍', '陆', '捌'];
 
+/** True for synthetic scattered-booth sections (not official CP33 jargon zone names) */
+export function isSyntheticSectionRaw(raw: string): boolean {
+  const s = (raw || '').trim();
+  return !s || s.startsWith('CPP实测') || s.startsWith('散摊补录');
+}
+
+/** Human-friendly sub-section chip label (e.g. "沪上下午茶", "主区", "散摊补录") */
+export function formatSubSectionLabel(sec: SectionInfo): string {
+  if (isSyntheticSectionRaw(sec.raw)) return '散摊补录';
+  if (sec.raw.includes('-')) return sec.raw.split('-').slice(1).join('-');
+  return sec.raw || '主区';
+}
+
 /** Aggregate all 535 CP33 sections into a complete browsable catalog of every IP */
 export function buildIpCatalog(sections: SectionInfo[], booths: CompactBooth[]): IpGroup[] {
   // Precompute exact booth count per (sectionIndex, hall)
@@ -114,9 +127,11 @@ export function buildIpCatalog(sections: SectionInfo[], booths: CompactBooth[]):
       }
     }
 
-    const prefix = sec.raw ? sec.raw.split('-')[0].trim() : '';
-    if (prefix && !grp.rawPrefixes.includes(prefix)) {
-      grp.rawPrefixes.push(prefix);
+    if (!isSyntheticSectionRaw(sec.raw)) {
+      const prefix = sec.raw.split('-')[0].trim();
+      if (prefix && !grp.rawPrefixes.includes(prefix)) {
+        grp.rawPrefixes.push(prefix);
+      }
     }
   });
 

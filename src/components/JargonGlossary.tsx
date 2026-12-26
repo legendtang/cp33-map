@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { BookMarked, MapPin, Search } from 'lucide-react';
 import type { HallKey, SectionInfo } from '../types';
 import { GENERAL_JARGON, normalizeQuery } from '../lib/jargon';
+import { isSyntheticSectionRaw } from '../lib/ipCatalog';
 import { HALL_BY_KEY } from '../lib/venue';
 
 interface JargonGlossaryProps {
@@ -17,7 +18,7 @@ export const JargonGlossary: React.FC<JargonGlossaryProps> = ({ sections, onPick
     const nq = normalizeQuery(q);
     const indexed = sections
       .map((s, index) => ({ s, index }))
-      .filter(({ s }) => s.raw && s.count > 0);
+      .filter(({ s }) => !isSyntheticSectionRaw(s.raw) && s.count > 0);
     if (!nq) {
       return indexed
         .slice()
@@ -131,7 +132,7 @@ export const JargonGlossary: React.FC<JargonGlossaryProps> = ({ sections, onPick
                 ))}
                 {s.verifiedThemes.length > 0 && (
                   <span className="text-slate-400 truncate">
-                    CPP实测：{s.verifiedThemes.slice(0, 3).join(' / ')}
+                    相关作品：{s.verifiedThemes.slice(0, 3).join(' / ')}
                   </span>
                 )}
               </div>

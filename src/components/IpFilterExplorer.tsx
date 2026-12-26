@@ -18,6 +18,7 @@ import {
   BROAD_CATEGORIES,
   type BroadCategory,
   filterIpCatalog,
+  formatSubSectionLabel,
   type IpGroup,
 } from '../lib/ipCatalog';
 import { HALL_BY_KEY, translateBoothCode } from '../lib/venue';
@@ -660,7 +661,7 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
                                   className="px-1.5 py-0.5 font-semibold text-slate-700 dark:text-slate-200 max-w-[155px] truncate"
                                   title={`${section.raw}：${section.plain}`}
                                 >
-                                  {section.raw.includes('-') ? section.raw.split('-').slice(1).join('-') : section.raw || '综合'}
+                                  {formatSubSectionLabel(section)}
                                   <span className="ml-0.5 opacity-70">({section.count})</span>
                                 </button>
                               </div>

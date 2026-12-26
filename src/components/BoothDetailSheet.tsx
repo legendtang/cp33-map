@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import type { ActivityItem, CompactBooth, LiveWork, SectionInfo } from '../types';
 import { HALL_BY_KEY, translateBoothCode } from '../lib/venue';
+import { isSyntheticSectionRaw } from '../lib/ipCatalog';
 import { fetchCircleWorks, getCachedCircleWorks } from '../lib/circleWorksCache';
 import { formatHeatCount, getCachedWorkHeat, requestWorkHeats } from '../lib/workHeatCache';
 import { optimizeCoverThumb } from '../lib/imageUrl';
@@ -289,7 +290,9 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
           </div>
           <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
             <span className="rounded bg-white px-2 py-0.5 text-slate-600 border border-slate-200 dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-300">
-              官方原专区名：{section.raw || '未标注'}
+              {isSyntheticSectionRaw(section.raw)
+                ? '分区来源：原底图未标专区（按刊物归类）'
+                : `官方原专区名：${section.raw}`}
             </span>
             <button
               type="button"
