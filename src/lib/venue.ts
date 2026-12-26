@@ -1,4 +1,4 @@
-import type { EntryTicketMode, HallKey } from '../types';
+import type { ArrivalOrigin, EntryTicketMode, HallKey, RouteStartPoint } from '../types';
 
 export const CANVAS_W = 3864;
 export const CANVAS_H = 1849.5;
@@ -167,30 +167,48 @@ export function hallToGlobal(hall: HallKey, pt: { x: number; y: number }): { x: 
   };
 }
 
+export interface ArrivalStep {
+  method: string;
+  recommended?: boolean;
+  duration: string;
+  detail: string;
+}
+
 export interface EntryPreset {
   mode: EntryTicketMode;
   title: string;
+  shortTitle: string;
   badge: string;
   gateName: string;
   gateShort: string;
+  dropOffRoad: string;
   globalPoint: { x: number; y: number };
   firstHalls: HallKey[];
-  fromHubSteps: Array<{
-    method: string;
-    recommended?: boolean;
-    duration: string;
-    detail: string;
-  }>;
+  fromHubSteps: ArrivalStep[];
+  arrivalByOrigin: Record<ArrivalOrigin, ArrivalStep[]>;
   tips: string[];
 }
+
+export const ARRIVAL_ORIGINS: Array<{
+  id: ArrivalOrigin;
+  label: string;
+  shortLabel: string;
+  sub: string;
+}> = [
+  { id: 'hongqiao', label: '虹桥枢纽方向', shortLabel: '虹桥枢纽', sub: '展馆东侧 · 火车站/天地商圈' },
+  { id: 'metro2', label: '地铁 2 号线', shortLabel: '地铁2号线', sub: '国家会展中心站 5/6 号口（西侧）' },
+  { id: 'taxi', label: '网约车 / 自驾', shortLabel: '打车/自驾', sub: '按票种直达官方推荐下客路' },
+];
 
 export const ENTRY_PRESETS: Record<EntryTicketMode, EntryPreset> = {
   regular: {
     mode: 'regular',
     title: '常服普票（普通观众）',
+    shortTitle: '常服普票',
     badge: '7.1馆南侧入场',
     gateName: '7.1馆常服普票安检检票口（盈港东路南侧）',
     gateShort: '7.1馆入口',
+    dropOffRoad: '盈港东路',
     // Between 6.1H and 7.1H / entering via 7.1H toward central plaza
     globalPoint: { x: 5250, y: 6600 },
     firstHalls: ['捌', '陆', '壹'],
@@ -212,6 +230,42 @@ export const ENTRY_PRESETS: Record<EntryTicketMode, EntryPreset> = {
         detail: '在虹桥火车站乘 2 号线（往蟠祥路·国家会计学院方向）1 站至【国家会展中心站】5/6 号口出 → 沿蓝色指示经南广场进 7.1 馆。',
       },
     ],
+    arrivalByOrigin: {
+      hongqiao: [
+        {
+          method: '网约车/出租车（最省腿）',
+          recommended: true,
+          duration: '约 6–10 分钟',
+          detail: '从虹桥枢纽商圈出发，定位官方推荐下车点【盈港东路】，下车后按南侧蓝色指示进入 7.1 馆安检、刷身份证+人脸识别进缓冲区。',
+        },
+        {
+          method: '步行（经虹桥枢纽东侧）',
+          duration: '约 20–25 分钟（~1.6km）',
+          detail: '从虹桥枢纽向西穿虹桥天地/天街过二层连廊天桥到东登录厅外，注意东登录厅仅限 COSER 普票，常服普票需沿涞港路向南绕行至盈港东路 7.1 馆入口。',
+        },
+        {
+          method: '地铁 2 号线（避堵备选）',
+          duration: '约 15–20 分钟',
+          detail: '虹桥火车站乘 2 号线 1 站至【国家会展中心站】5/6 号口出 → 沿蓝色指示经南广场进 7.1 馆。',
+        },
+      ],
+      metro2: [
+        {
+          method: '2 号线 5/6 号口 → 南广场进 7.1 馆',
+          recommended: true,
+          duration: '出站步行约 8–12 分钟',
+          detail: '乘地铁 2 号线至【国家会展中心站】5/6 号口出站（注意 2 号线已延伸，本站不再是终点站，别坐过站），沿地面蓝色「常服普票」指示经南广场进入 7.1 馆安检检票。',
+        },
+      ],
+      taxi: [
+        {
+          method: '定位官方推荐下客点【盈港东路】',
+          recommended: true,
+          duration: '下车直达南侧安检区',
+          detail: '常服普票不要定位东登录厅或北广场！直接导航【盈港东路】南侧下客区，下车按蓝色指示进 7.1 馆安检并刷身份证原件+人脸识别进入缓冲区。',
+        },
+      ],
+    },
     tips: [
       '必须带本人身份证原件（强实名：身份证 + 人脸识别检票）。',
       '注意 2 号线已延伸，国家会展中心站不再是终点站，坐 1 站就下别坐过站！',
@@ -221,9 +275,11 @@ export const ENTRY_PRESETS: Record<EntryTicketMode, EntryPreset> = {
   vip: {
     mode: 'vip',
     title: 'VIP 票（含 VIP COSER）',
+    shortTitle: 'VIP 票',
     badge: '1/2馆东北通道直入',
     gateName: '1.1馆与2.1馆之间 VIP 专属通道（崧泽大道/东北侧）',
     gateShort: 'VIP通道(1-2馆)',
+    dropOffRoad: '崧泽大道',
     globalPoint: { x: 6700, y: 2050 },
     firstHalls: ['壹', '贰', '捌'],
     fromHubSteps: [
@@ -244,6 +300,42 @@ export const ENTRY_PRESETS: Record<EntryTicketMode, EntryPreset> = {
         detail: '虹桥火车站坐 2 号线 1 站至【国家会展中心站】5/6 号口出 → 沿绿色指示经北广场绕至 2.1 馆与 1.1 馆之间通道。',
       },
     ],
+    arrivalByOrigin: {
+      hongqiao: [
+        {
+          method: '网约车/出租车（最省腿）',
+          recommended: true,
+          duration: '约 6–10 分钟',
+          detail: '从虹桥枢纽商圈出发，定位官方推荐 VIP 下车点【崧泽大道】，沿绿色指示走到 2.1 馆和 1.1 馆之间通道，安检检票后无需进缓冲区直接入馆！',
+        },
+        {
+          method: '步行（经虹桥枢纽东侧）',
+          duration: '约 18–22 分钟（~1.4km）',
+          detail: '从虹桥枢纽向西经虹桥天地/天街过天桥到涞港路，向北沿外环路走至 1.1 馆与 2.1 馆之间通道即达 VIP 入口。',
+        },
+        {
+          method: '地铁 2 号线',
+          duration: '约 20–25 分钟',
+          detail: '虹桥火车站坐 2 号线 1 站至【国家会展中心站】5/6 号口出 → 沿绿色指示经北广场绕至 2.1 馆与 1.1 馆之间通道。',
+        },
+      ],
+      metro2: [
+        {
+          method: '2 号线 5/6 号口 → 北广场绕至 1.1/2.1 馆间',
+          recommended: true,
+          duration: '出站步行约 12–16 分钟',
+          detail: '乘地铁 2 号线至【国家会展中心站】5/6 号口出站 → 沿地面绿色「VIP 通道」指示经北广场走到 2.1 馆与 1.1 馆之间通道，免进 7.1 馆缓冲区直接入馆。',
+        },
+      ],
+      taxi: [
+        {
+          method: '定位官方 VIP 下客点【崧泽大道】',
+          recommended: true,
+          duration: '下车直达东北侧通道',
+          detail: '直接导航【崧泽大道】北侧下客点，下车沿绿色指示进入 2.1 馆与 1.1 馆之间 VIP 专属通道，安检后无需去 7.1 馆缓冲区直接进 1.1 / 2.1 馆。',
+        },
+      ],
+    },
     tips: [
       'VIP 安检检票后无需进入 7.1 馆缓冲区，可直接进入 1.1 / 2.1 馆！',
       '特殊着装的 VIP 游客同样走此 1-2 馆通道，无需去东登录厅。',
@@ -252,9 +344,11 @@ export const ENTRY_PRESETS: Record<EntryTicketMode, EntryPreset> = {
   coser: {
     mode: 'coser',
     title: 'COSER 普票（特殊着装）',
-    badge: '东登录厅·正对虹桥枢纽',
+    shortTitle: 'COSER普票',
+    badge: '东登录厅·1/8馆间',
     gateName: '东登录厅 COSER 普票入口（1.1馆与8.1馆之间 / 涞港路）',
     gateShort: '东登录厅(1-8馆)',
+    dropOffRoad: '涞港路',
     globalPoint: { x: 7050, y: 4500 },
     firstHalls: ['壹', '捌', '贰'],
     fromHubSteps: [
@@ -270,12 +364,91 @@ export const ENTRY_PRESETS: Record<EntryTicketMode, EntryPreset> = {
         detail: '从西侧 5/6 号口出后需绕南广场经 COSER 分流点走到东登录厅，从虹桥枢纽出发直接走东侧近得多。',
       },
     ],
+    arrivalByOrigin: {
+      hongqiao: [
+        {
+          method: '网约车 / 步行过天桥（极度顺路！）',
+          recommended: true,
+          duration: '打车 5 分钟 / 步行 15 分钟',
+          detail: '虹桥枢纽就在展馆东侧！打车定位官方推荐点【涞港路】直达东登录厅，或从虹桥枢纽向西穿虹桥天地/天街过二层连廊天桥直抵东登录厅（1.1馆与8.1馆之间）。',
+        },
+        {
+          method: '地铁 2 号线',
+          duration: '约 25 分钟（较绕）',
+          detail: '从西侧 5/6 号口出后需绕南广场经 COSER 分流点走到东登录厅，不如直接走东侧天桥或打车到涞港路。',
+        },
+      ],
+      metro2: [
+        {
+          method: '2 号线 5/6 号口 → 绕南广场至东登录厅',
+          recommended: true,
+          duration: '出站步行约 15–20 分钟',
+          detail: '2 号线在展馆西侧，5/6 号口出站后需按现场 COSER 分流指示沿南广场外侧步行至东侧【东登录厅（1.1 馆与 8.1 馆之间）】，建议预留步行时间；条件允许直接打车到涞港路更省力。',
+        },
+      ],
+      taxi: [
+        {
+          method: '定位官方推荐下客点【涞港路】',
+          recommended: true,
+          duration: '下车直抵东登录厅',
+          detail: '直接导航【涞港路】东登录厅下客，从 1.1 馆与 8.1 馆之间 COSER 普票通道安检入场；如买的是 VIP 票（含 VIP COSER），则走北侧 1.1/2.1 馆 VIP 通道。',
+        },
+      ],
+    },
     tips: [
       '现场特殊着装请遵守大会着装规范并提前登记；官方男女更衣室在 5.1 馆，寄包处在 6.1 馆，摄影区在 6.1 馆 9–15 号门空地。',
       '同人区摊位内严禁拍摄 Coser 或摆设灯阵/三脚架。',
     ],
   },
 };
+
+export interface ResolvedStartPoint {
+  startPoint: RouteStartPoint;
+  shortLabel: string;
+  fullLabel: string;
+  globalPoint: { x: number; y: number };
+  startHall: HallKey | 'ENTRY';
+  startLocal: { x: number; y: number } | null;
+}
+
+export function resolveStartPoint(
+  startPoint: RouteStartPoint | undefined,
+  fallbackEntryMode: EntryTicketMode
+): ResolvedStartPoint {
+  const effective: RouteStartPoint = startPoint || { kind: 'gate', entryMode: fallbackEntryMode };
+  if (effective.kind === 'hall') {
+    const meta = HALL_BY_KEY[effective.hall];
+    return {
+      startPoint: effective,
+      shortLabel: `已在${meta.shortLabel}`,
+      fullLabel: `场内起点：${meta.fullLabel}（馆间出入口）`,
+      globalPoint: hallToGlobal(effective.hall, meta.gatewayLocal),
+      startHall: effective.hall,
+      startLocal: meta.gatewayLocal,
+    };
+  }
+  if (effective.kind === 'booth') {
+    const meta = HALL_BY_KEY[effective.hall];
+    const shopSuffix = effective.label ? ` · ${effective.label}` : '';
+    return {
+      startPoint: effective,
+      shortLabel: `从 ${effective.boothCode} 出发`,
+      fullLabel: `场内摊位起点：${effective.boothCode}${shopSuffix}（${meta.shortLabel}）`,
+      globalPoint: hallToGlobal(effective.hall, { x: effective.x, y: effective.y }),
+      startHall: effective.hall,
+      startLocal: { x: effective.x, y: effective.y },
+    };
+  }
+  const preset = ENTRY_PRESETS[effective.entryMode] || ENTRY_PRESETS[fallbackEntryMode];
+  return {
+    startPoint: { kind: 'gate', entryMode: preset.mode },
+    shortLabel: preset.gateShort,
+    fullLabel: `${preset.title} → ${preset.gateName}`,
+    globalPoint: preset.globalPoint,
+    startHall: 'ENTRY',
+    startLocal: null,
+  };
+}
 
 export const EXIT_TO_HONGQIAO = [
   {

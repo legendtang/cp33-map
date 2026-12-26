@@ -2,6 +2,13 @@ export type HallKey = '壹' | '贰' | '叁' | '肆' | '伍' | '陆' | '捌';
 
 export type EntryTicketMode = 'regular' | 'vip' | 'coser';
 
+export type ArrivalOrigin = 'hongqiao' | 'metro2' | 'taxi';
+
+export type RouteStartPoint =
+  | { kind: 'gate'; entryMode: EntryTicketMode }
+  | { kind: 'hall'; hall: HallKey }
+  | { kind: 'booth'; boothCode: string; hall: HallKey; x: number; y: number; label?: string };
+
 export interface CompactBooth {
   /** Booth code, e.g. 捌辛78, 创001, CPS45 */
   c: string;
@@ -169,6 +176,9 @@ export interface PlannedLeg {
 
 export interface PlannedRoute {
   entryMode: EntryTicketMode;
+  startPoint: RouteStartPoint;
+  startLabel: string;
+  startGlobalPoint: { x: number; y: number };
   orderedStops: RouteStop[];
   legs: PlannedLeg[];
   totalMeters: number;

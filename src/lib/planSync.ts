@@ -1,17 +1,23 @@
 import type {
   CompactBooth,
   EntryTicketMode,
+  HallKey,
+  RouteStartPoint,
   RouteStop,
   SectionInfo,
   StopStatus,
   WorkItemMeta,
 } from '../types';
 
+const VALID_HALL_KEYS = new Set<HallKey>(['壹', '贰', '叁', '肆', '伍', '陆', '捌']);
+
 export interface CompactSyncPayload {
   /** Schema version (omitted in v1, 2 in v2) */
   v?: number;
   /** Entry ticket mode */
   m: EntryTicketMode;
+  /** Optional custom in-venue start point: ['h', HallKey] or ['b', boothCode] */
+  st?: ['h', HallKey] | ['b', string];
   /** Stops: [boothCode, done (0|1), wantedWorks[]?] */
   s: Array<[string, 0 | 1, string[]?]>;
   /** Favorited / selected IP group IDs */
@@ -38,6 +44,7 @@ export interface BackupFilePayload {
   version: 2;
   exportedAt: string;
   entryMode: EntryTicketMode;
+  routeStart?: RouteStartPoint;
   selectedIpIds: string[];
   selectedSectionIndices: number[];
   stops: BackupStopRecord[];
@@ -45,6 +52,7 @@ export interface BackupFilePayload {
 
 export interface DecodedPlan {
   entryMode: EntryTicketMode;
+  routeStart?: RouteStartPoint;
   stops: RouteStop[];
   selectedIpIds: string[];
   selectedSectionIndices: number[];
@@ -57,6 +65,54 @@ export type ParseImportResult =
 
 function normalizeEntryMode(val: unknown): EntryTicketMode {
   return val === 'vip' || val === 'coser' || val === 'regular' ? val : 'regular';
+}
+
+function normalizeRouteStart(
+  val: unknown,
+  fallbackEntryMode: EntryTicketMode,
+  boothByCode: Map<string, CompactBooth>
+): RouteStartPoint {
+  if (Array.isArray(val) && val.length >= 2) {
+    if (val[0] === 'h' && typeof val[1] === 'string' && VALID_HALL_KEYS.has(val[1] as HallKey)) {
+      return { kind: 'hall', hall: val[1] as HallKey };
+    }
+    if (val[0] === 'b' && typeof val[1] === 'string') {
+      const b = boothByCode.get(val[1].trim().toUpperCase());
+      if (b) {
+        return {
+          kind: 'booth',
+          boothCode: b.c,
+          hall: b.h,
+          x: b.x + b.w / 2,
+          y: b.y + b.ht / 2,
+          label: b.sn || b.cn || undefined,
+        };
+      }
+    }
+  }
+  if (val && typeof val === 'object' && !Array.isArray(val)) {
+    const obj = val as Record<string, unknown>;
+    if (obj.kind === 'gate') {
+      return { kind: 'gate', entryMode: normalizeEntryMode(obj.entryMode ?? fallbackEntryMode) };
+    }
+    if (obj.kind === 'hall' && typeof obj.hall === 'string' && VALID_HALL_KEYS.has(obj.hall as HallKey)) {
+      return { kind: 'hall', hall: obj.hall as HallKey };
+    }
+    if (obj.kind === 'booth' && typeof obj.boothCode === 'string') {
+      const b = boothByCode.get(obj.boothCode.trim().toUpperCase());
+      if (b) {
+        return {
+          kind: 'booth',
+          boothCode: b.c,
+          hall: b.h,
+          x: b.x + b.w / 2,
+          y: b.y + b.ht / 2,
+          label: b.sn || b.cn || undefined,
+        };
+      }
+    }
+  }
+  return { kind: 'gate', entryMode: fallbackEntryMode };
 }
 
 function normalizeWanted(val: unknown): string[] {
@@ -174,17 +230,25 @@ export function encodePlanHash(
   entryMode: EntryTicketMode,
   stops: RouteStop[],
   selectedIpIds: Iterable<string> = [],
-  selectedSectionIndices: Iterable<number> = []
+  selectedSectionIndices: Iterable<number> = [],
+  routeStart?: RouteStartPoint
 ): string {
   const ips = Array.from(new Set(Array.from(selectedIpIds).filter((x) => typeof x === 'string' && x.trim())));
   const secs = Array.from(new Set(Array.from(selectedSectionIndices).filter((n) => Number.isInteger(n) && n >= 0)));
+  const st: CompactSyncPayload['st'] =
+    routeStart?.kind === 'hall'
+      ? ['h', routeStart.hall]
+      : routeStart?.kind === 'booth'
+      ? ['b', routeStart.boothCode]
+      : undefined;
   const payload: CompactSyncPayload = {
     v: 2,
-    m: entryMode,
-    s: stops.map((st) =>
-      st.wantedWorks && st.wantedWorks.length > 0
-        ? [st.boothCode, st.done ? 1 : 0, normalizeWanted(st.wantedWorks)]
-        : [st.boothCode, st.done ? 1 : 0]
+    m: routeStart?.kind === 'gate' ? routeStart.entryMode : entryMode,
+    ...(st ? { st } : {}),
+    s: stops.map((stItem) =>
+      stItem.wantedWorks && stItem.wantedWorks.length > 0
+        ? [stItem.boothCode, stItem.done ? 1 : 0, normalizeWanted(stItem.wantedWorks)]
+        : [stItem.boothCode, stItem.done ? 1 : 0]
     ),
     ...(ips.length > 0 ? { ips } : {}),
     ...(secs.length > 0 ? { secs } : {}),
@@ -230,6 +294,7 @@ export function decodePlanHash(
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.s)) return null;
 
     const entryMode = normalizeEntryMode(parsed.m);
+    const routeStart = normalizeRouteStart(parsed.st, entryMode, boothByCode);
     const stops: RouteStop[] = [];
     const seen = new Set<string>();
     let skippedBooths = 0;
@@ -252,7 +317,7 @@ export function decodePlanHash(
     const selectedIpIds = normalizeIpIds(parsed.ips, validIpIds);
     const selectedSectionIndices = normalizeSectionIndices(parsed.secs, sections.length);
 
-    return { entryMode, stops, selectedIpIds, selectedSectionIndices, skippedBooths };
+    return { entryMode, routeStart, stops, selectedIpIds, selectedSectionIndices, skippedBooths };
   } catch {
     return null;
   }
@@ -261,6 +326,7 @@ export function decodePlanHash(
 /** Build a human-readable JSON backup file covering route stops, wanted works, ticket mode & IP/section favorites */
 export function exportBackupJson(params: {
   entryMode: EntryTicketMode;
+  routeStart?: RouteStartPoint;
   stops: RouteStop[];
   selectedIpIds: Iterable<string>;
   selectedSectionIndices: Iterable<number>;
@@ -270,6 +336,7 @@ export function exportBackupJson(params: {
     version: 2,
     exportedAt: new Date().toISOString(),
     entryMode: params.entryMode,
+    ...(params.routeStart ? { routeStart: params.routeStart } : {}),
     selectedIpIds: Array.from(new Set(Array.from(params.selectedIpIds).filter((x) => typeof x === 'string' && x.trim()))),
     selectedSectionIndices: Array.from(
       new Set(Array.from(params.selectedSectionIndices).filter((n) => Number.isInteger(n) && n >= 0))
@@ -314,6 +381,7 @@ export function parseBackupInput(
     try {
       const parsed = JSON.parse(trimmed);
       let entryMode: EntryTicketMode = 'regular';
+      let routeStart: RouteStartPoint | undefined;
       let rawStops: unknown[] = [];
       let selectedIpIds: string[] = [];
       let selectedSectionIndices: number[] = [];
@@ -325,6 +393,7 @@ export function parseBackupInput(
         // Also support someone pasting raw CompactSyncPayload JSON
         if (Array.isArray(obj.s) && !Array.isArray(obj.stops)) {
           entryMode = normalizeEntryMode(obj.m);
+          routeStart = normalizeRouteStart(obj.st, entryMode, boothByCode);
           selectedIpIds = normalizeIpIds(obj.ips, validIpIds);
           selectedSectionIndices = normalizeSectionIndices(obj.secs, sections.length);
           const stops: RouteStop[] = [];
@@ -349,11 +418,14 @@ export function parseBackupInput(
           return {
             ok: true,
             source: 'json',
-            data: { entryMode, stops, selectedIpIds, selectedSectionIndices, skippedBooths },
+            data: { entryMode, routeStart, stops, selectedIpIds, selectedSectionIndices, skippedBooths },
           };
         }
 
         entryMode = normalizeEntryMode(obj.entryMode);
+        routeStart = obj.routeStart
+          ? normalizeRouteStart(obj.routeStart, entryMode, boothByCode)
+          : { kind: 'gate', entryMode };
         if (Array.isArray(obj.stops)) rawStops = obj.stops;
         selectedIpIds = normalizeIpIds(obj.selectedIpIds, validIpIds);
         selectedSectionIndices = normalizeSectionIndices(obj.selectedSectionIndices, sections.length);
@@ -405,7 +477,7 @@ export function parseBackupInput(
       return {
         ok: true,
         source: 'json',
-        data: { entryMode, stops, selectedIpIds, selectedSectionIndices, skippedBooths },
+        data: { entryMode, routeStart, stops, selectedIpIds, selectedSectionIndices, skippedBooths },
       };
     } catch {
       return { ok: false, error: 'JSON 解析失败，请检查文件是否完整未被截断。' };

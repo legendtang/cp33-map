@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Circle,
+  Compass,
   Copy,
   Download,
   FileJson,
@@ -13,13 +14,28 @@ import {
   Share2,
   ShoppingBag,
   Sparkles,
-  Train,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import type { EntryTicketMode, PlannedRoute, RouteStop } from '../types';
-import { ENTRY_PRESETS, EXIT_TO_HONGQIAO, HALL_BY_KEY, translateBoothCode } from '../lib/venue';
+import type {
+  ArrivalOrigin,
+  CompactBooth,
+  EntryTicketMode,
+  HallKey,
+  PlannedRoute,
+  RouteStartPoint,
+  RouteStop,
+} from '../types';
+import {
+  ARRIVAL_ORIGINS,
+  ENTRY_PRESETS,
+  EXIT_TO_HONGQIAO,
+  HALL_BY_KEY,
+  HALLS,
+  resolveStartPoint,
+  translateBoothCode,
+} from '../lib/venue';
 import {
   buildBackupFilename,
   encodePlanHash,
@@ -30,10 +46,15 @@ import {
 
 interface RoutePanelProps {
   entryMode: EntryTicketMode;
+  routeStart: RouteStartPoint;
+  arrivalOrigin: ArrivalOrigin;
   plannedRoute: PlannedRoute;
   selectedIpIds: Set<string>;
   selectedSectionIndices: Set<number>;
   onChangeEntryMode: (mode: EntryTicketMode) => void;
+  onChangeRouteStart: (start: RouteStartPoint) => void;
+  onChangeArrivalOrigin: (origin: ArrivalOrigin) => void;
+  onFindBoothByCode: (rawCode: string) => CompactBooth | null;
   onToggleDone: (stopId: string) => void;
   onRemoveStop: (stopId: string) => void;
   onRemoveWantedWork: (stopId: string, workName: string) => void;
@@ -47,10 +68,15 @@ interface RoutePanelProps {
 
 export const RoutePanel: React.FC<RoutePanelProps> = ({
   entryMode,
+  routeStart,
+  arrivalOrigin,
   plannedRoute,
   selectedIpIds,
   selectedSectionIndices,
   onChangeEntryMode,
+  onChangeRouteStart,
+  onChangeArrivalOrigin,
+  onFindBoothByCode,
   onToggleDone,
   onRemoveStop,
   onRemoveWantedWork,
@@ -61,7 +87,12 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
   onParseImport,
   onApplyImport,
 }) => {
-  const [showHubIn, setShowHubIn] = useState(true);
+  const [startTab, setStartTab] = useState<'gate' | 'inside'>(
+    routeStart.kind === 'gate' ? 'gate' : 'inside'
+  );
+  const [boothStartInput, setBoothStartInput] = useState('');
+  const [boothStartError, setBoothStartError] = useState<string | null>(null);
+  const [showHubIn, setShowHubIn] = useState(false);
   const [showHubOut, setShowHubOut] = useState(false);
   const [copied, setCopied] = useState(false);
   const [syncCopied, setSyncCopied] = useState(false);
@@ -73,7 +104,14 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const entry = ENTRY_PRESETS[entryMode];
+  const resolvedStart = useMemo(
+    () => resolveStartPoint(routeStart, entryMode),
+    [routeStart, entryMode]
+  );
   const modes: EntryTicketMode[] = ['regular', 'vip', 'coser'];
+  const currentOriginMeta =
+    ARRIVAL_ORIGINS.find((o) => o.id === arrivalOrigin) || ARRIVAL_ORIGINS[0];
+  const arrivalSteps = entry.arrivalByOrigin[arrivalOrigin] || entry.fromHubSteps;
   const favCount = selectedIpIds.size + selectedSectionIndices.size;
   const wantedWorkCount = useMemo(
     () => plannedRoute.orderedStops.reduce((acc, s) => acc + (s.wantedWorks?.length || 0), 0),
@@ -113,7 +151,8 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
       entryMode,
       plannedRoute.orderedStops,
       selectedIpIds,
-      selectedSectionIndices
+      selectedSectionIndices,
+      routeStart
     );
     const url = `${window.location.origin}${window.location.pathname}${hash}`;
     copyTextWithFallback(url, () => {
@@ -126,6 +165,7 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
     if (!hasExportableData) return;
     const jsonStr = exportBackupJson({
       entryMode,
+      routeStart,
       stops: plannedRoute.orderedStops,
       selectedIpIds,
       selectedSectionIndices,
@@ -171,10 +211,33 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
     setImportOpen(false);
   };
 
+  const applyBoothStartInput = () => {
+    const raw = boothStartInput.trim();
+    if (!raw) {
+      setBoothStartError('请输入摊位号，例如 贰K16、捌辛78 或 创001');
+      return;
+    }
+    const found = onFindBoothByCode(raw);
+    if (!found) {
+      setBoothStartError(`未找到摊位「${raw}」，请带上馆名（如 贰K16 / 二馆K16 / 捌辛78）重试`);
+      return;
+    }
+    setBoothStartError(null);
+    setBoothStartInput('');
+    onChangeRouteStart({
+      kind: 'booth',
+      boothCode: found.c,
+      hall: found.h,
+      x: found.x + found.w / 2,
+      y: found.y + found.ht / 2,
+      label: found.sn || found.cn || undefined,
+    });
+  };
+
   const copyPlanText = () => {
     const lines: string[] = [
-      `【CP33 逛展路线（虹桥枢纽方向出发）】`,
-      `票种入口：${entry.title} → ${entry.gateName}`,
+      `【CP33 逛展路线（${resolvedStart.shortLabel}出发）】`,
+      `出发起点：${resolvedStart.fullLabel}`,
       `预计场内总步程：约 ${plannedRoute.totalMeters} 米（约 ${plannedRoute.totalMinutes} 分钟）`,
       `推荐馆序：${plannedRoute.hallSequence.map((h) => HALL_BY_KEY[h].shortLabel).join(' → ') || '待添加目标'}`,
       '',
@@ -190,7 +253,7 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
       }
     });
     lines.push('');
-    lines.push('【回虹桥枢纽推荐】15:00 后走 1.1/8.1 馆东出口步行约 800m 直达虹桥枢纽商圈；或坐官方免费「虹桥火车站专线」接驳车；15:00 前走 4/5 馆西出口坐 2 号线 1 站回虹桥火车站。');
+    lines.push('【散场离场参考】15:00 后走 1.1/8.1 馆东出口步行约 800m 直达虹桥枢纽商圈；P2(15:00起)/北广场(16:00起)有免费虹桥火车站专线接驳车；15:00 前可走 4/5 馆西出口乘 2 号线。');
     copyTextWithFallback(lines.join('\n'), () => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
@@ -199,94 +262,240 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
 
   return (
     <div className="space-y-3 pb-8">
-      {/* Step 1: Hongqiao Hub -> Ticket Gate */}
+      {/* Step 1: Flexible Route Starting Point (Ticket Gate OR In-Venue Hall / Booth) */}
       <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3 space-y-2.5 dark:border-sky-500/30 dark:bg-sky-950/25">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-bold text-sky-800 dark:text-sky-300">
-            <Train className="h-4 w-4" />
-            起点：虹桥枢纽方向（展馆东侧）
+            <Compass className="h-4 w-4 shrink-0" />
+            <span>出发起点：{resolvedStart.shortLabel}</span>
           </div>
           <button
             type="button"
             onClick={onShowOverview}
-            className="text-[11px] font-semibold text-sky-600 hover:underline dark:text-sky-400"
+            className="text-[11px] font-semibold text-sky-600 hover:underline dark:text-sky-400 shrink-0"
           >
             看全馆动线
           </button>
         </div>
 
-        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-          CP33 官方按票种严格分流安检口！选好你的票种，路线会自动匹配真实入口与最优馆序：
-        </p>
-
-        <div className="grid grid-cols-3 gap-1.5">
-          {modes.map((m) => {
-            const p = ENTRY_PRESETS[m];
-            const active = m === entryMode;
-            return (
-              <button
-                key={m}
-                type="button"
-                onClick={() => onChangeEntryMode(m)}
-                className={`rounded-lg border px-2 py-2 text-left transition ${
-                  active
-                    ? 'border-sky-600 bg-sky-600 text-white shadow-xs dark:border-sky-400 dark:bg-sky-500/25 dark:text-white'
-                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300'
-                }`}
-              >
-                <div className="text-xs font-bold leading-tight">
-                  {m === 'regular' ? '常服普票' : m === 'vip' ? 'VIP 票' : 'COSER普票'}
-                </div>
-                <div
-                  className={`mt-0.5 text-[10px] leading-tight ${
-                    active ? 'text-sky-100 dark:text-sky-300' : 'text-sky-700 dark:text-sky-300/90'
-                  }`}
-                >
-                  {p.badge}
-                </div>
-              </button>
-            );
-          })}
+        {/* Mode Switch: Official Ticket Gate vs Already Inside Venue */}
+        <div className="grid grid-cols-2 gap-1 rounded-lg bg-white/80 p-1 border border-sky-200/80 dark:bg-slate-900/70 dark:border-slate-700">
+          <button
+            type="button"
+            onClick={() => {
+              setStartTab('gate');
+              if (routeStart.kind !== 'gate') {
+                onChangeRouteStart({ kind: 'gate', entryMode });
+              }
+            }}
+            className={`rounded-md py-1.5 text-[11px] font-bold transition ${
+              startTab === 'gate' && routeStart.kind === 'gate'
+                ? 'bg-sky-600 text-white shadow-xs dark:bg-sky-500 dark:text-slate-950'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+            }`}
+          >
+            按票种入口入馆
+          </button>
+          <button
+            type="button"
+            onClick={() => setStartTab('inside')}
+            className={`rounded-md py-1.5 text-[11px] font-bold transition ${
+              startTab === 'inside' || routeStart.kind !== 'gate'
+                ? 'bg-emerald-600 text-white shadow-xs dark:bg-emerald-500 dark:text-slate-950'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+            }`}
+          >
+            已在场内（按馆/摊重排）
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowHubIn((v) => !v)}
-          className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-800"
-        >
-          <span>怎么从虹桥枢纽到【{entry.gateShort}】？</span>
-          {showHubIn ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-        </button>
+        {startTab === 'gate' && routeStart.kind === 'gate' ? (
+          <>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+              普票、VIP、COS 入口位置完全不同！切换票种后，全馆最优馆序与步行路线会立即重新计算：
+            </p>
 
-        {showHubIn && (
-          <div className="space-y-2 pt-0.5">
-            {entry.fromHubSteps.map((st, idx) => (
-              <div
-                key={idx}
-                className={`rounded-lg border p-2.5 text-xs space-y-1 ${
-                  st.recommended
-                    ? 'border-emerald-300 bg-emerald-50/80 dark:border-emerald-500/40 dark:bg-emerald-950/25'
-                    : 'border-slate-200 bg-white dark:border-slate-700/80 dark:bg-slate-800/70'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-slate-900 dark:text-slate-100">
-                    {st.method}
-                    {st.recommended && (
-                      <span className="ml-1.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] text-white dark:bg-emerald-500/20 dark:text-emerald-300">
-                        推荐
-                      </span>
-                    )}
-                  </span>
-                  <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-300 shrink-0">{st.duration}</span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {modes.map((m) => {
+                const p = ENTRY_PRESETS[m];
+                const active = routeStart.kind === 'gate' && m === entryMode;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => {
+                      onChangeEntryMode(m);
+                      onChangeRouteStart({ kind: 'gate', entryMode: m });
+                    }}
+                    className={`rounded-lg border px-2 py-2 text-left transition ${
+                      active
+                        ? 'border-sky-600 bg-sky-600 text-white shadow-xs dark:border-sky-400 dark:bg-sky-500/30 dark:text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-sky-300 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300'
+                    }`}
+                  >
+                    <div className="text-xs font-bold leading-tight">{p.shortTitle}</div>
+                    <div
+                      className={`mt-0.5 text-[10px] leading-tight ${
+                        active ? 'text-sky-100 dark:text-sky-200' : 'text-sky-700 dark:text-sky-300/90'
+                      }`}
+                    >
+                      {p.badge}
+                    </div>
+                    <div
+                      className={`mt-0.5 text-[9px] leading-tight ${
+                        active ? 'text-sky-200 dark:text-sky-300' : 'text-slate-400 dark:text-slate-500'
+                      }`}
+                    >
+                      {p.dropOffRoad}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Optional arrival origin guidance (Hongqiao / Metro Line 2 / Taxi) */}
+            <button
+              type="button"
+              onClick={() => setShowHubIn((v) => !v)}
+              className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <span>怎么到【{entry.gateShort}】？（{currentOriginMeta.shortLabel}出发）</span>
+              {showHubIn ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </button>
+
+            {showHubIn && (
+              <div className="space-y-2 pt-0.5">
+                <div className="grid grid-cols-3 gap-1">
+                  {ARRIVAL_ORIGINS.map((orig) => (
+                    <button
+                      key={orig.id}
+                      type="button"
+                      onClick={() => onChangeArrivalOrigin(orig.id)}
+                      className={`rounded-md border px-2 py-1 text-[10px] font-bold transition ${
+                        arrivalOrigin === orig.id
+                          ? 'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-400 dark:bg-emerald-500/25 dark:text-emerald-200'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {orig.shortLabel}
+                    </button>
+                  ))}
                 </div>
-                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">{st.detail}</p>
+                {arrivalSteps.map((st, idx) => (
+                  <div
+                    key={idx}
+                    className={`rounded-lg border p-2.5 text-xs space-y-1 ${
+                      st.recommended
+                        ? 'border-emerald-300 bg-emerald-50/80 dark:border-emerald-500/40 dark:bg-emerald-950/25'
+                        : 'border-slate-200 bg-white dark:border-slate-700/80 dark:bg-slate-800/70'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-900 dark:text-slate-100">
+                        {st.method}
+                        {st.recommended && (
+                          <span className="ml-1.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] text-white dark:bg-emerald-500/20 dark:text-emerald-300">
+                            推荐
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-300 shrink-0">{st.duration}</span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">{st.detail}</p>
+                  </div>
+                ))}
+                <div className="rounded-lg bg-amber-50 border border-amber-200 p-2 text-[11px] text-amber-900 space-y-1 dark:bg-amber-950/30 dark:border-amber-500/30 dark:text-amber-200">
+                  {entry.tips.map((t, i) => (
+                    <div key={i}>• {t}</div>
+                  ))}
+                </div>
               </div>
-            ))}
-            <div className="rounded-lg bg-amber-50 border border-amber-200 p-2 text-[11px] text-amber-900 space-y-1 dark:bg-amber-950/30 dark:border-amber-500/30 dark:text-amber-200">
-              {entry.tips.map((t, i) => (
-                <div key={i}>• {t}</div>
-              ))}
+            )}
+          </>
+        ) : (
+          <div className="space-y-2.5">
+            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+              已经进馆、刚换完装（5.1馆）或正站在某个摊位前？选你当前所在展馆或输入摊位号，立刻从当前位置重算最短逛摊顺序：
+            </p>
+
+            {routeStart.kind === 'booth' && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">
+                <span className="truncate font-bold">
+                  当前摊位起点：{routeStart.boothCode}
+                  {routeStart.label ? ` · ${routeStart.label}` : ''}（{HALL_BY_KEY[routeStart.hall].shortLabel}）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStartTab('gate');
+                    onChangeRouteStart({ kind: 'gate', entryMode });
+                  }}
+                  className="shrink-0 rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700 border border-emerald-200 hover:bg-emerald-100 dark:bg-slate-800 dark:text-slate-200 dark:border-emerald-500/30"
+                >
+                  切回入口
+                </button>
+              </div>
+            )}
+
+            <div>
+              <div className="mb-1 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                点击当前所在展馆设为起点：
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {HALLS.map((h) => {
+                  const active = routeStart.kind === 'hall' && routeStart.hall === h.key;
+                  return (
+                    <button
+                      key={h.key}
+                      type="button"
+                      onClick={() => onChangeRouteStart({ kind: 'hall', hall: h.key })}
+                      className={`rounded-lg border px-1.5 py-1.5 text-center transition ${
+                        active
+                          ? 'border-emerald-600 bg-emerald-600 text-white shadow-xs dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      <div className="text-[11px] font-black leading-tight">{h.shortLabel}</div>
+                      <div className={`text-[9px] ${active ? 'text-emerald-100 dark:text-slate-900' : 'text-slate-400'}`}>
+                        {h.role === '企业馆' ? `企业${h.key}` : `同人${h.key}`}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                或直接输入当前摊位号（也可在任意摊位详情里点「设为起点」）：
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={boothStartInput}
+                  onChange={(e) => {
+                    setBoothStartInput(e.target.value);
+                    setBoothStartError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') applyBoothStartInput();
+                  }}
+                  placeholder="如 贰K16 / 二馆K16 / 捌辛78"
+                  className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                />
+                <button
+                  type="button"
+                  onClick={applyBoothStartInput}
+                  className="shrink-0 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950"
+                >
+                  设为起点
+                </button>
+              </div>
+              {boothStartError && (
+                <div className="text-[10px] font-medium text-rose-600 dark:text-rose-400">
+                  {boothStartError}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -518,7 +727,7 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
             <Sparkles className="mx-auto h-5 w-5 text-sky-600 dark:text-sky-400" />
             <div className="text-xs font-bold text-slate-800 dark:text-slate-200">还没有添加逛展目标</div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              去「全量 IP 筛选」或「搜索」找到想逛的 IP/摊位，点「+路线」，这里会自动从【{entry.gateShort}】帮你算出少走冤枉路的最短顺序！
+              去「全量 IP 筛选」或「搜索」找到想逛的 IP/摊位，点「+路线」，这里会自动从【{resolvedStart.shortLabel}】帮你算出少走冤枉路的最短顺序！
             </p>
           </div>
         ) : (
@@ -540,7 +749,7 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
 
             <div className="flex flex-wrap items-center gap-1 text-[11px]">
               <span className="rounded bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
-                {entry.gateShort}
+                起：{resolvedStart.shortLabel}
               </span>
               {plannedRoute.hallSequence.map((h) => (
                 <React.Fragment key={h}>
@@ -687,7 +896,7 @@ export const RoutePanel: React.FC<RoutePanelProps> = ({
           onClick={() => setShowHubOut((v) => !v)}
           className="flex w-full items-center justify-between text-xs font-bold text-emerald-700 dark:text-emerald-300"
         >
-          <span>逛完怎么回虹桥枢纽？（离场抄近路）</span>
+          <span>散场离场抄近路（东出口 / 接驳车 / 2号线）</span>
           {showHubOut ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
         </button>
 
