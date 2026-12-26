@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Compass,
+  Download,
   Filter,
   Gift,
   Image as ImageIcon,
@@ -24,6 +25,7 @@ import {
   ShoppingBag,
   Sparkles,
   Sun,
+  WifiOff,
   X,
 } from 'lucide-react';
 import type {
@@ -122,6 +124,13 @@ export default function App() {
     booths: CompactBooth[];
   } | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<{
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+  } | null>(null);
+  const [isOffline, setIsOffline] = useState(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -167,6 +176,31 @@ export default function App() {
       localStorage.setItem(STORAGE_SECS_KEY, JSON.stringify(Array.from(selectedSectionIndices)));
     } catch {}
   }, [selectedSectionIndices]);
+
+  // PWA install prompt (Chrome/Edge/Android) + offline network indicator
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as unknown as {
+        prompt: () => Promise<void>;
+        userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+      });
+    };
+    const onInstalled = () => setInstallPrompt(null);
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   // PC keyboard shortcuts: '/' focus search, 'Escape' close booth detail
   useEffect(() => {
@@ -635,6 +669,36 @@ export default function App() {
 
         {/* Right Controls */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {isOffline && (
+            <span
+              className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200"
+              title="当前离线，10,745 摊地图与已缓存路线/封面仍可离线使用"
+            >
+              <WifiOff className="h-3 w-3" />
+              <span className="hidden sm:inline">离线可用</span>
+            </span>
+          )}
+
+          {installPrompt && (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await installPrompt.prompt();
+                  const choice = await installPrompt.userChoice;
+                  if (choice.outcome === 'accepted') setInstallPrompt(null);
+                } catch {
+                  setInstallPrompt(null);
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200"
+              title="安装到主屏幕 / 桌面，展馆断网也能离线查摊"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">安装App</span>
+            </button>
+          )}
+
           {highlightBoothCodes.size > 0 && (
             <button
               type="button"
