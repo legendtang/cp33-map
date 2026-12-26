@@ -150,7 +150,7 @@ const CartItemCard: React.FC<CartItemCardProps> = React.memo(
               loading="lazy"
               decoding="async"
               onError={() => setImgFailed(true)}
-              className={`h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03] ${
+              className={`h-full w-full object-contain p-0.5 transition-transform duration-200 group-hover:scale-[1.03] ${
                 stop.done ? 'grayscale-[45%]' : ''
               }`}
             />

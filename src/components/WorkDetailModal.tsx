@@ -121,7 +121,8 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
   const [detail, setDetail] = useState<WorkDetail | null>(() => (work ? detailCache.get(work.id) || null : null));
   const [loading, setLoading] = useState(Boolean(work && !detailCache.has(work.id) && work.id > 0));
   const [imgIdx, setImgIdx] = useState(0);
-  const [zoomed, setZoomed] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxScale, setLightboxScale] = useState<'fit' | 'actual'>('fit');
   const touchSwipeRef = useRef<{ x: number; y: number; t: number; swiped: boolean }>({
     x: 0,
     y: 0,
@@ -135,7 +136,8 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
 
   useEffect(() => {
     setImgIdx(0);
-    setZoomed(false);
+    setLightboxOpen(false);
+    setLightboxScale('fit');
     if (!work) {
       setDetail(null);
       setLoading(false);
@@ -220,8 +222,12 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
       if (k === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        if (zoomed) setZoomed(false);
-        else onClose();
+        if (lightboxOpen) {
+          setLightboxOpen(false);
+          setLightboxScale('fit');
+        } else {
+          onClose();
+        }
         return;
       }
 
@@ -229,7 +235,12 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
         if (activeImg) {
           e.preventDefault();
           e.stopPropagation();
-          setZoomed((z) => !z);
+          if (!lightboxOpen) {
+            setLightboxOpen(true);
+            setLightboxScale('fit');
+          } else {
+            setLightboxScale((s) => (s === 'fit' ? 'actual' : 'fit'));
+          }
         }
         return;
       }
@@ -278,8 +289,8 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
         e.stopPropagation();
         if (images.length > 1 && imgIdx > 0) {
           setImgIdx((i) => i - 1);
-          setZoomed(false);
-        } else {
+          setLightboxScale('fit');
+        } else if (!lightboxOpen) {
           goPrevWork();
         }
         return;
@@ -290,8 +301,8 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
         e.stopPropagation();
         if (images.length > 1 && imgIdx < images.length - 1) {
           setImgIdx((i) => i + 1);
-          setZoomed(false);
-        } else {
+          setLightboxScale('fit');
+        } else if (!lightboxOpen) {
           goNextWork();
         }
       }
@@ -491,18 +502,19 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
           </div>
         ) : (
           <div className="flex flex-1 min-h-0 flex-col md:flex-row overflow-y-auto md:overflow-hidden">
-            {/* Left: High-res Image Gallery (with Touch Swipe Left/Right & Double-Tap Zoom!) */}
-            <div className="relative flex flex-col md:flex-1 bg-slate-100 dark:bg-slate-950 min-h-[280px] md:min-h-0">
+            {/* Left: High-res Image Gallery (click opens dedicated fullscreen Lightbox overlay) */}
+            <div className="relative flex flex-col md:flex-1 bg-slate-100 dark:bg-slate-950 md:min-h-0">
               <div
-                className={`relative flex-1 flex items-center justify-center overflow-auto p-3 ${
-                  zoomed ? 'cursor-zoom-out items-start justify-start' : 'cursor-zoom-in'
-                }`}
+                className="relative flex-1 flex items-center justify-center overflow-hidden p-3 min-h-[240px] cursor-zoom-in"
                 onClick={() => {
                   if (touchSwipeRef.current.swiped) {
                     touchSwipeRef.current.swiped = false;
                     return;
                   }
-                  if (activeImg) setZoomed((z) => !z);
+                  if (activeImg) {
+                    setLightboxOpen(true);
+                    setLightboxScale('fit');
+                  }
                 }}
                 onTouchStart={(e) => {
                   if (e.touches.length !== 1) return;
@@ -512,7 +524,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                   touchSwipeRef.current.swiped = false;
                 }}
                 onTouchEnd={(e) => {
-                  if (e.changedTouches.length !== 1 || zoomed) return;
+                  if (e.changedTouches.length !== 1) return;
                   const dx = e.changedTouches[0].clientX - touchSwipeRef.current.x;
                   const dy = e.changedTouches[0].clientY - touchSwipeRef.current.y;
                   const dt = Date.now() - touchSwipeRef.current.t;
@@ -540,18 +552,14 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                   <img
                     src={activeImg}
                     alt={`${work.name} 预览图 ${imgIdx + 1}`}
-                    className={
-                      zoomed
-                        ? 'max-w-none w-auto h-auto rounded-lg shadow-lg'
-                        : 'max-h-[50dvh] md:max-h-[72dvh] max-w-full object-contain rounded-lg shadow-md'
-                    }
+                    className="max-h-[46dvh] md:max-h-[70dvh] max-w-full object-contain rounded-lg shadow-md"
                   />
                 ) : (
                   <div className="text-xs text-slate-400">暂无公开封面或试阅大图</div>
                 )}
 
                 {/* Prev / Next Image or Work Arrows */}
-                {!zoomed && (images.length > 1 || hasPrevWork || hasNextWork || hasPrevBooth || hasNextBooth) && (
+                {(images.length > 1 || hasPrevWork || hasNextWork || hasPrevBooth || hasNextBooth) && (
                   <>
                     <button
                       type="button"
@@ -564,7 +572,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                         }
                       }}
                       disabled={!(images.length > 1 && imgIdx > 0) && !hasPrevWork && !hasPrevBooth}
-                      className="absolute left-3 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-full bg-slate-900/75 text-white shadow hover:bg-slate-900 disabled:opacity-25"
+                      className="absolute left-3 top-1/2 -translate-y-1/2 flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-full bg-slate-900/75 text-white shadow hover:bg-slate-900 disabled:opacity-25"
                       title={imgIdx > 0 ? '上一张试阅图 (←)' : hasPrevWork ? '上一件刊物 (←)' : '上一个摊位 (←)'}
                       aria-label="上一张或上一件"
                     >
@@ -581,7 +589,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                         }
                       }}
                       disabled={!(images.length > 1 && imgIdx < images.length - 1) && !hasNextWork && !hasNextBooth}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-full bg-slate-900/75 text-white shadow hover:bg-slate-900 disabled:opacity-25"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-full bg-slate-900/75 text-white shadow hover:bg-slate-900 disabled:opacity-25"
                       title={
                         imgIdx < images.length - 1
                           ? '下一张试阅图 (→)'
@@ -596,7 +604,7 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                   </>
                 )}
 
-                {/* Top-right zoom & counter pill */}
+                {/* Top-right Fullscreen Lightbox trigger & counter pill */}
                 {activeImg && (
                   <div className="absolute right-3 top-3 flex items-center gap-1.5">
                     {images.length > 1 && (
@@ -608,36 +616,35 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setZoomed((z) => !z);
+                        setLightboxOpen(true);
+                        setLightboxScale('fit');
                       }}
-                      className="inline-flex items-center gap-1 rounded-full bg-slate-900/75 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-900"
+                      className="inline-flex items-center gap-1 rounded-full bg-slate-900/80 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-600 transition shadow"
+                      title="弹出独立全屏大图浮层（支持 1:1 原尺寸无遮挡浏览，快捷键 Enter）"
                     >
-                      {zoomed ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                      {zoomed ? '适配 (Enter)' : '原尺寸 (Enter)'}
+                      <Maximize2 className="h-3.5 w-3.5" />
+                      全屏大图
                     </button>
                   </div>
                 )}
               </div>
 
-              {/* Thumbnail Strip */}
+              {/* Thumbnail Strip (object-contain so tall covers & long posters are NEVER cropped top/bottom) */}
               {images.length > 1 && (
-                <div className="flex items-center gap-2 overflow-x-auto border-t border-slate-200 bg-white/90 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/90 shrink-0">
+                <div className="flex items-center gap-2 overflow-x-auto border-t border-slate-200 bg-white/95 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-900/95 shrink-0">
                   {images.map((u, idx) => (
                     <button
                       key={u}
                       type="button"
-                      onClick={() => {
-                        setImgIdx(idx);
-                        setZoomed(false);
-                      }}
-                      className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border-2 transition ${
+                      onClick={() => setImgIdx(idx)}
+                      className={`relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border-2 bg-slate-100 dark:bg-slate-800 p-0.5 transition ${
                         idx === imgIdx
-                          ? 'border-sky-500 ring-2 ring-sky-400/40'
-                          : 'border-transparent opacity-65 hover:opacity-100'
+                          ? 'border-sky-500 ring-2 ring-sky-400/40 opacity-100'
+                          : 'border-slate-200 dark:border-slate-700 opacity-70 hover:opacity-100'
                       }`}
                     >
-                      <img src={u} alt={`缩略图 ${idx + 1}`} loading="lazy" className="h-full w-full object-cover" />
-                      <span className="absolute bottom-0.5 right-0.5 rounded bg-slate-900/75 px-1 text-[9px] font-bold text-white">
+                      <img src={u} alt={`缩略图 ${idx + 1}`} loading="lazy" className="h-full w-full object-contain" />
+                      <span className="absolute bottom-0.5 right-0.5 rounded bg-slate-900/80 px-1 text-[9px] font-bold text-white">
                         {idx === 0 ? '封' : idx}
                       </span>
                     </button>
@@ -844,6 +851,145 @@ export const WorkDetailModal: React.FC<WorkDetailModalProps> = ({
           )}
         </div>
       </div>
+
+      {/* Dedicated Unobstructed Fullscreen Image Lightbox Overlay (z-[120]) */}
+      {lightboxOpen && activeImg && (
+        <div
+          className="fixed inset-0 z-[120] flex flex-col bg-black/95 text-white"
+          role="dialog"
+          aria-modal="true"
+          aria-label="全屏原图浮层"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setLightboxOpen(false);
+              setLightboxScale('fit');
+            }
+          }}
+        >
+          {/* Floating Pinned Top Control Bar (never scrolls away, safe-area aware) */}
+          <div className="flex items-center justify-between gap-2 border-b border-white/15 bg-black/80 px-3 sm:px-5 pb-2.5 pt-[max(0.65rem,env(safe-area-inset-top))] backdrop-blur shrink-0">
+            <div className="min-w-0 flex-1 flex items-center gap-2">
+              {images.length > 1 && (
+                <span className="shrink-0 rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-bold">
+                  {imgIdx + 1} / {images.length}
+                </span>
+              )}
+              <span className="text-xs sm:text-sm font-bold text-white/90 truncate">
+                {workTitle || '原图预览'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setLightboxScale((s) => (s === 'fit' ? 'actual' : 'fit'))}
+                className={`inline-flex h-9 sm:h-8 items-center gap-1 rounded-xl border px-3 text-xs font-bold transition ${
+                  lightboxScale === 'actual'
+                    ? 'border-sky-400 bg-sky-500 text-slate-950'
+                    : 'border-white/25 bg-white/10 text-white hover:bg-white/20'
+                }`}
+                title="在适配全屏与 1:1 原始像素尺寸之间切换 (快捷键 Enter)"
+              >
+                {lightboxScale === 'actual' ? (
+                  <>
+                    <Minimize2 className="h-3.5 w-3.5" />
+                    适配全屏
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="h-3.5 w-3.5" />
+                    1:1 原尺寸
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setLightboxOpen(false);
+                  setLightboxScale('fit');
+                }}
+                className="inline-flex h-9 sm:h-8 items-center gap-1 rounded-xl border border-white/25 bg-white/15 px-3 text-xs font-bold text-white hover:bg-rose-600 hover:border-rose-500 active:scale-95 transition"
+                aria-label="关闭全屏原图"
+              >
+                <X className="h-4 w-4 stroke-[2.5]" />
+                关闭
+              </button>
+            </div>
+          </div>
+
+          {/* Full-Viewport Scrollable Canvas */}
+          <div
+            className="relative flex-1 min-h-0 overflow-auto"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setLightboxOpen(false);
+                setLightboxScale('fit');
+              }
+            }}
+          >
+            <div
+              className={
+                lightboxScale === 'actual'
+                  ? 'inline-flex min-w-full min-h-full items-start justify-start p-4'
+                  : 'flex h-full w-full items-center justify-center p-3 sm:p-5'
+              }
+              onClick={(e) => {
+                if (e.target === e.currentTarget) {
+                  setLightboxOpen(false);
+                  setLightboxScale('fit');
+                }
+              }}
+            >
+              <img
+                src={activeImg}
+                alt={`${workTitle} 原图 ${imgIdx + 1}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxScale((s) => (s === 'fit' ? 'actual' : 'fit'));
+                }}
+                className={
+                  lightboxScale === 'actual'
+                    ? 'max-w-none w-auto h-auto cursor-zoom-out rounded shadow-2xl mx-auto'
+                    : 'max-w-[96vw] max-h-[82dvh] object-contain cursor-zoom-in rounded shadow-2xl'
+                }
+              />
+            </div>
+
+            {/* Floating Left / Right arrows inside Lightbox */}
+            {images.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  disabled={imgIdx <= 0}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setImgIdx((i) => Math.max(0, i - 1));
+                    setLightboxScale('fit');
+                  }}
+                  className="fixed left-3 top-1/2 -translate-y-1/2 z-[125] flex h-11 w-11 items-center justify-center rounded-full bg-black/70 border border-white/20 text-white shadow-lg hover:bg-black disabled:opacity-20"
+                  aria-label="上一张原图"
+                >
+                  <ChevronLeft className="h-6 w-6" />
+                </button>
+                <button
+                  type="button"
+                  disabled={imgIdx >= images.length - 1}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setImgIdx((i) => Math.min(images.length - 1, i + 1));
+                    setLightboxScale('fit');
+                  }}
+                  className="fixed right-3 top-1/2 -translate-y-1/2 z-[125] flex h-11 w-11 items-center justify-center rounded-full bg-black/70 border border-white/20 text-white shadow-lg hover:bg-black disabled:opacity-20"
+                  aria-label="下一张原图"
+                >
+                  <ChevronRight className="h-6 w-6" />
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>,
     document.body
   );

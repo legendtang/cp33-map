@@ -486,7 +486,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
                             alt={w.name}
                             loading="lazy"
                             decoding="async"
-                            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                            className="h-full w-full object-contain p-0.5 transition-transform duration-200 group-hover:scale-[1.03]"
                           />
                         ) : (
                           <div className="flex h-full w-full items-center justify-center px-2 text-center text-[10px] text-slate-400 dark:text-slate-500">
@@ -574,7 +574,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
                         src={w.cover}
                         alt={w.name}
                         loading="lazy"
-                        className="h-full w-full object-cover"
+                        className="h-full w-full object-contain"
                       />
                       <span className="absolute bottom-1 right-1 rounded bg-slate-900/75 px-1 py-0.5 text-[9px] font-bold text-white inline-flex items-center gap-0.5">
                         <Eye className="h-2.5 w-2.5" />
