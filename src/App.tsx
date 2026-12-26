@@ -673,7 +673,7 @@ export default function App() {
           </div>
           <div className="min-w-0">
             <h1 className="text-sm font-black tracking-tight text-slate-900 dark:text-white truncate">
-              CP33 人话导览地图
+              CP33 地理人教版<span className="hidden sm:inline font-bold text-slate-500 dark:text-slate-400">（CP33 人话导览地图）</span>
             </h1>
             <p className="hidden lg:block text-[10px] text-slate-500 dark:text-slate-400 truncate">
               全量 {ipCatalog.length} 个 IP 多选筛摊 · 535 专区黑话翻译 · 虹桥枢纽路线规划 · 10,745 摊高清矢量图
