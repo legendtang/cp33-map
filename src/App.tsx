@@ -120,6 +120,7 @@ export default function App() {
   const [liveSearchHasMore, setLiveSearchHasMore] = useState(false);
   const [liveSearchLoading, setLiveSearchLoading] = useState(false);
   const [liveSearchLoadingMore, setLiveSearchLoadingMore] = useState(false);
+  const [liveSearchLoadMoreError, setLiveSearchLoadMoreError] = useState(false);
   const [liveSearchOrderBy, setLiveSearchOrderBy] = useState<0 | 1>(0);
   const liveSearchSeqRef = useRef(0);
 
@@ -463,6 +464,7 @@ export default function App() {
     const ctrl = new AbortController();
     setLiveSearchLoading(true);
     setLiveSearchLoadingMore(false);
+    setLiveSearchLoadMoreError(false);
     setLiveSearchPage(1);
     setLiveSearchHasMore(false);
     const timer = window.setTimeout(() => {
@@ -526,6 +528,7 @@ export default function App() {
     const nextPage = liveSearchPage + 1;
     const seq = liveSearchSeqRef.current;
     setLiveSearchLoadingMore(true);
+    setLiveSearchLoadMoreError(false);
     try {
       const resp = await fetch(
         `/api/search-works?q=${encodeURIComponent(q)}&page=${nextPage}&pageSize=20&orderBy=${liveSearchOrderBy}`
@@ -546,9 +549,11 @@ export default function App() {
         });
         setLiveSearchPage(nextPage);
         setLiveSearchHasMore(Boolean(data.hasMore));
+      } else {
+        setLiveSearchLoadMoreError(true);
       }
     } catch {
-      // Ignore transient load-more failures
+      if (seq === liveSearchSeqRef.current) setLiveSearchLoadMoreError(true);
     } finally {
       if (seq === liveSearchSeqRef.current) setLiveSearchLoadingMore(false);
     }
@@ -783,7 +788,7 @@ export default function App() {
     if (tab !== 'search' || !searchBoothSortByHeat || searchResults.booths.length === 0) return;
     return prefetchBoothHeats(
       searchResults.booths.map((x) => x.booth),
-      80
+      searchResults.booths.length
     );
   }, [tab, searchBoothSortByHeat, searchResults.booths]);
 
@@ -2345,8 +2350,13 @@ export default function App() {
                               hasMore={liveSearchHasMore && !liveSearchLoading}
                               itemCount={liveSearchWorks.length}
                               loading={liveSearchLoadingMore}
+                              pauseAuto={liveSearchLoadMoreError}
                               onLoadMore={loadMoreLiveSearchWorks}
-                              label={`下滑自动加载更多 CP33 展品（已显示 ${liveSearchWorks.length} / ${liveSearchTotal.toLocaleString()}）`}
+                              label={
+                                liveSearchLoadMoreError
+                                  ? '加载失败，点此重试加载更多 CP33 展品'
+                                  : `下滑自动加载更多 CP33 展品（已显示 ${liveSearchWorks.length} / ${liveSearchTotal.toLocaleString()}）`
+                              }
                             />
                           </div>
                         )}

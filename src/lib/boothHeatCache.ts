@@ -52,7 +52,7 @@ export function subscribeBoothHeat(cb: () => void): () => void {
  */
 export function prefetchBoothHeats(
   booths: CompactBooth[],
-  maxBooths = 80
+  maxBooths = 600
 ): () => void {
   let cancelled = false;
   const cleanups: Array<() => void> = [];
@@ -72,6 +72,8 @@ export function prefetchBoothHeats(
       try {
         const res = await fetchCircleWorks(booth.cid, 'cp33');
         if (cancelled) return;
+        // Never cache transient fetch failures as 0 heat; allow later retry
+        if (res.error) continue;
         const ids = res.works
           .map((w) => w.id)
           .filter((id) => id > 0)

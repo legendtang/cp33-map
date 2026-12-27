@@ -4,9 +4,11 @@ import { Loader2 } from 'lucide-react';
 interface InfiniteScrollSentinelProps {
   hasMore: boolean;
   onLoadMore: () => void;
-  /** Pass current rendered item count so the sentinel re-checks if it stays visible after appending */
+  /** Pass current rendered item count so the sentinel re-checks only when pagination progresses */
   itemCount: number;
   loading?: boolean;
+  /** Pause automatic observer triggers (e.g. after a transient network error), keeping manual retry */
+  pauseAuto?: boolean;
   label?: string;
   rootMargin?: string;
   scrollRootRef?: React.RefObject<HTMLElement | null>;
@@ -17,6 +19,7 @@ export const InfiniteScrollSentinel: React.FC<InfiniteScrollSentinelProps> = ({
   onLoadMore,
   itemCount,
   loading = false,
+  pauseAuto = false,
   label,
   rootMargin = '320px 0px',
   scrollRootRef,
@@ -24,9 +27,18 @@ export const InfiniteScrollSentinel: React.FC<InfiniteScrollSentinelProps> = ({
   const ref = useRef<HTMLDivElement>(null);
   const onLoadMoreRef = useRef(onLoadMore);
   onLoadMoreRef.current = onLoadMore;
+  const lastTriggeredCountRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!hasMore || loading) return;
+    // Allow auto-trigger again once pagination progresses (or resets to a smaller list)
+    if (lastTriggeredCountRef.current !== null && itemCount !== lastTriggeredCountRef.current) {
+      lastTriggeredCountRef.current = null;
+    }
+  }, [itemCount]);
+
+  useEffect(() => {
+    if (!hasMore || loading || pauseAuto) return;
+    if (lastTriggeredCountRef.current === itemCount) return;
     const el = ref.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
 
@@ -35,6 +47,7 @@ export const InfiniteScrollSentinel: React.FC<InfiniteScrollSentinelProps> = ({
       (entries) => {
         if (!fired && entries.some((e) => e.isIntersecting)) {
           fired = true;
+          lastTriggeredCountRef.current = itemCount;
           onLoadMoreRef.current();
         }
       },
@@ -42,7 +55,7 @@ export const InfiniteScrollSentinel: React.FC<InfiniteScrollSentinelProps> = ({
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [hasMore, loading, itemCount, rootMargin, scrollRootRef]);
+  }, [hasMore, loading, pauseAuto, itemCount, rootMargin, scrollRootRef]);
 
   if (!hasMore) return null;
 

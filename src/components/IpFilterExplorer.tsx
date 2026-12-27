@@ -202,10 +202,10 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
   useEffect(() => {
     if (!boothSortByHeat) return;
     if (viewMode === 'booths' && matchedBooths.length > 0) {
-      return prefetchBoothHeats(matchedBooths, 80);
+      return prefetchBoothHeats(matchedBooths, matchedBooths.length);
     }
     if (expandedIpBooths.length > 0) {
-      return prefetchBoothHeats(expandedIpBooths, 60);
+      return prefetchBoothHeats(expandedIpBooths, expandedIpBooths.length);
     }
     return undefined;
   }, [boothSortByHeat, viewMode, matchedBooths, expandedIpBooths]);

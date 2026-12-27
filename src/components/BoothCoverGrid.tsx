@@ -658,7 +658,7 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
 
   useEffect(() => {
     if (!sortByHeat) return;
-    return prefetchBoothHeats(booths, 100);
+    return prefetchBoothHeats(booths, booths.length);
   }, [sortByHeat, booths]);
 
   useEffect(() => {
