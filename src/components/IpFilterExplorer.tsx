@@ -469,6 +469,7 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
               cp33Samples={cp33Samples}
               boothPromos={boothPromos}
               routeBoothSet={routeBoothSet}
+              heatSnapshot={heatSnapshot}
               layout="sidebar"
               showInlineRotateBar
               onOpenBooth={onLocateBooth}
@@ -851,6 +852,7 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
                             cp33Samples={cp33Samples}
                             boothPromos={boothPromos}
                             routeBoothSet={routeBoothSet}
+                            heatSnapshot={heatSnapshot}
                             layout="sidebar"
                             showInlineRotateBar
                             onOpenBooth={onLocateBooth}

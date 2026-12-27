@@ -1,7 +1,15 @@
-export const APP_VERSION = 'v3.16';
+export const APP_VERSION = 'v3.17';
 export const APP_VERSION_STORAGE_KEY = 'cp33_seen_version_v1';
 
 export const APP_CHANGELOG: Array<{ version: string; summary: string; bullets: string[] }> = [
+  {
+    version: 'v3.17',
+    summary: '修复宫格摊位卡片热度标牌缺失问题 · 全卡片统一展示峰值热度',
+    bullets: [
+      '摊位首图宫格（含原创画师/创摊、IP 目录、搜索与全屏大宫格）现直接融合静态基准热度与实时刊物热度，不再因单卡异步请求慢/超时或超过 16 件刊物导致高热摊位空白无标牌',
+      '统一所有 1/2/3/4 图宫格卡片在右上角醒目展示峰值热度标牌，排序位次与卡片热度数值一眼对应',
+    ],
+  },
   {
     version: 'v3.16',
     summary: '修复热度排序滚动跳动 · 预置 CP33 全展摊位热度基准 + 冻结排序按需重排',
