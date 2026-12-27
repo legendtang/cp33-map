@@ -1,7 +1,16 @@
-export const APP_VERSION = 'v3.15';
+export const APP_VERSION = 'v3.16';
 export const APP_VERSION_STORAGE_KEY = 'cp33_seen_version_v1';
 
 export const APP_CHANGELOG: Array<{ version: string; summary: string; bullets: string[] }> = [
+  {
+    version: 'v3.16',
+    summary: '修复热度排序滚动跳动 · 预置 CP33 全展摊位热度基准 + 冻结排序按需重排',
+    bullets: [
+      '新增静态 CP33 摊位峰值热度基准表（booth-heat.json），打开「按热度」首屏即直接按官方真实热度排好，不再从零边刷边跳',
+      '热度排序改为「视图快照冻结」机制：下滑瀑布流或后台补全实时热度时只原位刷新热度数值，绝不打乱正在浏览的卡片顺序；如后续有真实排位变动，顶栏出现「有更新·重排」按钮按需一键刷新',
+      '修复全展实时搜刊分页参数（pageIndex）并统一预拉与卡片的热度采样范围（前 16 本）',
+    ],
+  },
   {
     version: 'v3.15',
     summary: '全站记住排序偏好（按热度 / 按顺序跨页同步并持久保存）',

@@ -11,6 +11,7 @@ import {
   MapPin,
   Maximize2,
   Plus,
+  RefreshCw,
   Search,
   X,
 } from 'lucide-react';
@@ -33,10 +34,8 @@ import {
 import { HALL_BY_KEY, translateBoothCode } from '../lib/venue';
 import { compareBoothCode, matchBoothCodesDirect } from '../lib/jargon';
 import {
-  getBoothPeakHeatSnapshot,
   prefetchBoothHeats,
-  sortBoothsByHeat,
-  subscribeBoothHeat,
+  useStableHeatSortedBooths,
 } from '../lib/boothHeatCache';
 import { useBoothSortByHeat, useIpDirSortBy } from '../lib/sortPrefs';
 import { formatHeatCount } from '../lib/workHeatCache';
@@ -67,6 +66,7 @@ interface IpFilterExplorerProps {
 }
 
 const HALL_LIST: Array<HallKey | 'ALL'> = ['ALL', '壹', '贰', '叁', '肆', '伍', '陆', '捌'];
+const getCompactBoothCode = (b: CompactBooth) => b.c;
 
 export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
   catalog,
@@ -101,16 +101,6 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
   const [boothSortByHeat, setBoothSortByHeat] = useBoothSortByHeat();
   const [boothPageLimit, setBoothPageLimit] = useState(36);
   const inlineScrollRef = useRef<HTMLDivElement>(null);
-  const [heatSnapshot, setHeatSnapshot] = useState<Record<string, number>>(() =>
-    getBoothPeakHeatSnapshot()
-  );
-
-  useEffect(() => {
-    setHeatSnapshot(getBoothPeakHeatSnapshot());
-    return subscribeBoothHeat(() => {
-      setHeatSnapshot(getBoothPeakHeatSnapshot());
-    });
-  }, []);
 
   // Count how many IPs exist in each broad category (respecting hall filter)
   const categoryCounts = useMemo(() => {
@@ -181,14 +171,37 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
       .sort(compareBoothCode);
   }, [expandedIpId, expandedSubSecIdx, catalog, booths, hallFilter]);
 
-  const sortedMatchedBooths = useMemo(
-    () => (boothSortByHeat ? sortBoothsByHeat(matchedBooths, heatSnapshot) : matchedBooths),
-    [matchedBooths, boothSortByHeat, heatSnapshot]
+  const matchedResetKey = useMemo(
+    () =>
+      `${hallFilter}|${Array.from(selectedIpIds).sort().join(',')}|${Array.from(selectedSectionIndices)
+        .sort((a, b) => a - b)
+        .join(',')}`,
+    [hallFilter, selectedIpIds, selectedSectionIndices]
   );
 
-  const sortedExpandedIpBooths = useMemo(
-    () => (boothSortByHeat ? sortBoothsByHeat(expandedIpBooths, heatSnapshot) : expandedIpBooths),
-    [expandedIpBooths, boothSortByHeat, heatSnapshot]
+  const expandedResetKey = `${hallFilter}|${expandedIpId ?? ''}|${expandedSubSecIdx}`;
+
+  const {
+    items: sortedMatchedBooths,
+    liveHeat: heatSnapshot,
+    hasPendingReorder: hasMatchedHeatReorder,
+    applyLiveOrder: applyMatchedLiveHeatOrder,
+  } = useStableHeatSortedBooths(
+    matchedBooths,
+    getCompactBoothCode,
+    boothSortByHeat,
+    matchedResetKey
+  );
+
+  const {
+    items: sortedExpandedIpBooths,
+    hasPendingReorder: hasExpandedHeatReorder,
+    applyLiveOrder: applyExpandedLiveHeatOrder,
+  } = useStableHeatSortedBooths(
+    expandedIpBooths,
+    getCompactBoothCode,
+    boothSortByHeat,
+    expandedResetKey
   );
 
   useEffect(() => {
@@ -388,11 +401,22 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
                     ? 'border-amber-400 bg-amber-50 text-amber-900 dark:border-amber-500/50 dark:bg-amber-500/20 dark:text-amber-200'
                     : 'border-slate-200 bg-white text-slate-600 hover:border-amber-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                 }`}
-                title="切换按 CPP 实时刊物热度从高到低排序"
+                title="切换按 CPP 刊物热度从高到低排序（浏览中保持顺序锁定不跳动）"
               >
                 <Flame className={`h-3 w-3 ${boothSortByHeat ? 'fill-amber-500 text-amber-500' : ''}`} />
                 {boothSortByHeat ? '热度↓' : '按热度'}
               </button>
+              {boothSortByHeat && hasMatchedHeatReorder && (
+                <button
+                  type="button"
+                  onClick={applyMatchedLiveHeatOrder}
+                  className="inline-flex items-center gap-0.5 rounded-lg border border-sky-400 bg-sky-50 px-2 py-1 text-[10px] font-bold text-sky-800 hover:bg-sky-100 active:scale-95 transition dark:border-sky-400/60 dark:bg-sky-500/20 dark:text-sky-200"
+                  title="已拉取到新的实时热度，点击按最新热度重新排序"
+                >
+                  <RefreshCw className="h-2.5 w-2.5" />
+                  有更新·重排
+                </button>
+              )}
               <div className="inline-flex rounded-lg border border-slate-200 bg-white overflow-hidden dark:border-slate-700 dark:bg-slate-800">
                 <button
                   type="button"
@@ -421,7 +445,7 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => onOpenCoverGallery('已筛全部 IP', sortedMatchedBooths)}
+                onClick={() => onOpenCoverGallery('已筛全部 IP', matchedBooths)}
                 className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2 py-1 text-[10px] font-bold text-sky-800 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200"
               >
                 <Maximize2 className="h-3 w-3" />
@@ -774,11 +798,22 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
                                 ? 'border-amber-400 bg-amber-50 text-amber-900 dark:border-amber-500/50 dark:bg-amber-500/20 dark:text-amber-200'
                                 : 'border-slate-200 bg-white text-slate-600 hover:border-amber-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                             }`}
-                            title="切换按 CPP 实时刊物热度从高到低排序"
+                            title="切换按 CPP 刊物热度从高到低排序（浏览中保持顺序锁定不跳动）"
                           >
                             <Flame className={`h-2.5 w-2.5 ${boothSortByHeat ? 'fill-amber-500 text-amber-500' : ''}`} />
                             {boothSortByHeat ? '热度↓' : '按热度'}
                           </button>
+                          {boothSortByHeat && hasExpandedHeatReorder && (
+                            <button
+                              type="button"
+                              onClick={applyExpandedLiveHeatOrder}
+                              className="inline-flex items-center gap-0.5 rounded-md border border-sky-400 bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 hover:bg-sky-100 active:scale-95 transition dark:border-sky-400/60 dark:bg-sky-500/20 dark:text-sky-200"
+                              title="已拉取到新的实时热度，点击按最新热度重新排序"
+                            >
+                              <RefreshCw className="h-2.5 w-2.5" />
+                              重排
+                            </button>
+                          )}
                           <div className="inline-flex rounded-md border border-slate-200 bg-white overflow-hidden dark:border-slate-700 dark:bg-slate-800">
                             <button
                               type="button"

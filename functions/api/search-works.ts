@@ -54,7 +54,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
   const upstream = `https://www.allcpp.cn/api/doujinshi/search.do?eventId=8244&keyword=${encodeURIComponent(
     q
-  )}&orderBy=${orderBy}&pageNo=${page}&pageSize=${pageSize}`;
+  )}&orderBy=${orderBy}&pageIndex=${page}&pageSize=${pageSize}`;
 
   try {
     const resp = await fetch(upstream, {
