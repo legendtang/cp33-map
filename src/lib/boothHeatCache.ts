@@ -105,6 +105,12 @@ export function prefetchBoothHeats(
         if (cancelled) return;
         // Never cache transient fetch failures as 0 heat; allow later retry
         if (res.error) continue;
+        // If circle has 0 CP33 works and fell back to historical releases, record 0 CP33 heat
+        // so old 2024/2025 books never outrank real CP33 booths.
+        if (res.fallbackHistory) {
+          recordBoothPeakHeat(booth.c, 0);
+          continue;
+        }
         const ids = res.works
           .map((w) => w.id)
           .filter((id) => id > 0)
