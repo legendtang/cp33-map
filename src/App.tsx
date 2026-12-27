@@ -1872,6 +1872,7 @@ export default function App() {
                                       cp33Samples={cp33Samples}
                                       boothPromos={boothPromos}
                                       routeBoothSet={routeBoothSet}
+                                      heatSnapshot={boothHeatSnapshot}
                                       layout="sidebar"
                                       showInlineRotateBar
                                       onOpenBooth={locateBooth}
@@ -2136,6 +2137,7 @@ export default function App() {
                             cp33Samples={cp33Samples}
                             boothPromos={boothPromos}
                             routeBoothSet={routeBoothSet}
+                            heatSnapshot={boothHeatSnapshot}
                             layout="sidebar"
                             showInlineRotateBar
                             onOpenBooth={locateBooth}

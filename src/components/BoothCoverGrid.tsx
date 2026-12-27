@@ -33,6 +33,7 @@ import {
 } from '../lib/workHeatCache';
 import { getWorkFreshnessBadge, isCp33RecentWork } from '../lib/workFreshness';
 import {
+  getCachedBoothPeakHeat,
   prefetchBoothHeats,
   recordBoothPeakHeat,
   useStableHeatSortedBooths,
@@ -49,6 +50,7 @@ interface BoothCoverTileProps {
   cp33Samples?: Cp33SamplesData | null;
   boothPromos?: BoothPromosData | null;
   inRoute: boolean;
+  boothHeat?: number;
   compact?: boolean;
   recentOnly?: boolean;
   globalCycleEpoch?: number;
@@ -66,6 +68,7 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
     cp33Samples,
     boothPromos,
     inRoute,
+    boothHeat,
     compact = false,
     recentOnly = true,
     globalCycleEpoch = 0,
@@ -266,8 +269,8 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
       return cancel;
     }, [visible, candidateWorkIdsKey]);
 
-    // Compute peak heat across active works in this booth and report to parent (for gallery heat sorting)
-    const peakHeat = useMemo(() => {
+    // Compute live peak heat across active works in this booth (reported back to shared boothHeatCache)
+    const workPeakHeat = useMemo(() => {
       let max = -1;
       for (const w of activeWorks) {
         const h = heatMap[w.id] ?? getCachedWorkHeat(w.id);
@@ -276,12 +279,25 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
       return max >= 0 ? max : null;
     }, [activeWorks, heatMap]);
 
+    // Effective booth peak heat for display: always combines live work heat with pre-seeded booth-heat.json
+    // so every heat-ranked card immediately displays its real heat pill from frame 0.
+    const cachedBoothHeat =
+      typeof boothHeat === 'number' && Number.isFinite(boothHeat)
+        ? boothHeat
+        : getCachedBoothPeakHeat(booth.c);
+    const displayPeakHeat = useMemo(() => {
+      const a = typeof workPeakHeat === 'number' ? workPeakHeat : -1;
+      const b = typeof cachedBoothHeat === 'number' && Number.isFinite(cachedBoothHeat) ? cachedBoothHeat : -1;
+      const best = Math.max(a, b);
+      return best >= 0 ? best : null;
+    }, [workPeakHeat, cachedBoothHeat]);
+
     useEffect(() => {
-      if (peakHeat !== null) {
-        recordBoothPeakHeat(booth.c, peakHeat);
-        if (onHeatResolved) onHeatResolved(booth.c, peakHeat);
+      if (workPeakHeat !== null) {
+        recordBoothPeakHeat(booth.c, workPeakHeat);
+        if (onHeatResolved) onHeatResolved(booth.c, workPeakHeat);
       }
-    }, [booth.c, peakHeat, onHeatResolved]);
+    }, [booth.c, workPeakHeat, onHeatResolved]);
 
     const workCount = result?.total || allWorks.length || 0;
     const firstWork = visibleSlice[0]?.work || allWorks[0];
@@ -438,10 +454,13 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
                 往届
               </span>
             )}
-            {peakHeat !== null && peakHeat > 0 && visibleSlice.length <= 1 && (
-              <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-black text-slate-950 shadow-xs">
+            {displayPeakHeat !== null && displayPeakHeat > 0 && (
+              <span
+                className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/95 px-1.5 py-0.5 text-[10px] font-black text-slate-950 shadow-xs"
+                title={`摊位峰值热度 ${displayPeakHeat}`}
+              >
                 <Flame className="h-2.5 w-2.5 fill-slate-950" />
-                {formatHeatCount(peakHeat)}
+                {formatHeatCount(displayPeakHeat)}
               </span>
             )}
             {workCount > 0 && (
@@ -480,12 +499,6 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
               <span className="text-[11px] font-bold text-slate-900 dark:text-white truncate leading-tight">
                 {titleLine}
               </span>
-              {peakHeat !== null && peakHeat > 0 && visibleSlice.length > 1 && (
-                <span className="inline-flex shrink-0 items-center gap-0.5 text-[9px] font-bold text-amber-600 dark:text-amber-400">
-                  <Flame className="h-2.5 w-2.5 fill-current" />
-                  {formatHeatCount(peakHeat)}
-                </span>
-              )}
             </div>
             <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight">
               {subLine}
@@ -523,6 +536,7 @@ interface BoothCoverGridProps {
   cp33Samples?: Cp33SamplesData | null;
   boothPromos?: BoothPromosData | null;
   routeBoothSet: Set<string>;
+  heatSnapshot?: Record<string, number>;
   layout?: 'sidebar' | 'gallery';
   recentOnly?: boolean;
   globalCycleEpoch?: number;
@@ -540,6 +554,7 @@ export const BoothCoverGrid: React.FC<BoothCoverGridProps> = ({
   cp33Samples,
   boothPromos,
   routeBoothSet,
+  heatSnapshot,
   layout = 'sidebar',
   recentOnly: recentOnlyProp,
   globalCycleEpoch,
@@ -596,6 +611,7 @@ export const BoothCoverGrid: React.FC<BoothCoverGridProps> = ({
             cp33Samples={cp33Samples}
             boothPromos={boothPromos}
             inRoute={routeBoothSet.has(booth.c)}
+            boothHeat={heatSnapshot?.[booth.c.toUpperCase()]}
             compact={layout === 'sidebar'}
             recentOnly={effectiveRecentOnly}
             globalCycleEpoch={effectiveEpoch}
@@ -682,6 +698,7 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
 
   const {
     items: filteredBooths,
+    liveHeat: galleryHeatSnapshot,
     hasPendingReorder: hasGalleryHeatReorder,
     resolvedCount: resolvedHeatCount,
     applyLiveOrder: applyGalleryLiveHeatOrder,
@@ -816,6 +833,7 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
                 cp33Samples={cp33Samples}
                 boothPromos={boothPromos}
                 routeBoothSet={routeBoothSet}
+                heatSnapshot={galleryHeatSnapshot}
                 layout="gallery"
                 recentOnly={recentOnly}
                 globalCycleEpoch={cycleEpoch}
