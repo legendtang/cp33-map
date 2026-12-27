@@ -25,6 +25,7 @@ import {
   resolveAllcppImageUrl,
 } from '../lib/imageUrl';
 import { normalizeQuery } from '../lib/jargon';
+import { useComicSortBy } from '../lib/sortPrefs';
 import { InfiniteScrollSentinel } from './InfiniteScrollSentinel';
 
 interface ComicPreviewModalProps {
@@ -39,7 +40,6 @@ interface ComicPreviewModalProps {
   onClose: () => void;
 }
 
-type SortKey = 'hot' | 'latest' | 'booth' | 'pages';
 type ReaderMode = 'scroll' | 'page';
 
 interface ResolvedComic extends Cp33SampleWork {
@@ -62,7 +62,7 @@ export const ComicPreviewModal: React.FC<ComicPreviewModalProps> = ({
   onClose,
 }) => {
   const [query, setQuery] = useState(initialQuery);
-  const [sortBy, setSortBy] = useState<SortKey>('hot');
+  const [sortBy, setSortBy] = useComicSortBy();
   const [interFilter, setInterFilter] = useState<string>('ALL');
   const [onlyHotPick, setOnlyHotPick] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_STEP);

@@ -1,7 +1,15 @@
-export const APP_VERSION = 'v3.14';
+export const APP_VERSION = 'v3.15';
 export const APP_VERSION_STORAGE_KEY = 'cp33_seen_version_v1';
 
 export const APP_CHANGELOG: Array<{ version: string; summary: string; bullets: string[] }> = [
+  {
+    version: 'v3.15',
+    summary: '全站记住排序偏好（按热度 / 按顺序跨页同步并持久保存）',
+    bullets: [
+      'IP 目录、已筛摊位、主搜索摊位与全屏大宫格的「按摊号 / 热度↓」切换现会自动保存至本地并实时跨页同步，刷新或重新打开依旧按你的习惯排布',
+      '摊位详情内刊物排序（热度优先 / 按最新）、全展实时搜刊排序（默认 / 按热度）以及漫画抢先看排序同样持久化记忆',
+    ],
+  },
   {
     version: 'v3.14',
     summary: '全站摊位触底自动瀑布流加载 · 跨页共享 CPP 实时热度排序',
