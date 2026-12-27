@@ -1,7 +1,16 @@
-export const APP_VERSION = 'v3.13';
+export const APP_VERSION = 'v3.14';
 export const APP_VERSION_STORAGE_KEY = 'cp33_seen_version_v1';
 
 export const APP_CHANGELOG: Array<{ version: string; summary: string; bullets: string[] }> = [
+  {
+    version: 'v3.14',
+    summary: '全站摊位触底自动瀑布流加载 · 跨页共享 CPP 实时热度排序',
+    bullets: [
+      'IP 目录展开摊位、已筛摊位视图、主搜索摊位、全展实时搜刊、大宫格与漫画抢先看全面升级为触底自动瀑布流加载，下滑即可连刷，不再反复点击「展开更多摊位」',
+      'IP 目录、已筛摊位与主搜索摊位均新增「按热度 / 热度↓」一键切换，开启后自动后台限流测算 CPP 实时刊物热度并在整次会话跨页共享缓存',
+      '列表模式同步显示各摊峰值热度标牌，并补齐 IP 目录摊位对商业预约海报与 CP33 摊宣图文的透传展示',
+    ],
+  },
   {
     version: 'v3.13',
     summary: '全展 10,000+ 件实名刊物/无料实时搜本 · 官方 8 张高清分馆图 · CPP 摊宣图文关联与实时场馆广播',

@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   Check,
   ChevronDown,
   ChevronRight,
   Filter,
+  Flame,
   LayoutGrid,
   List,
   MapPin,
@@ -13,7 +14,15 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import type { CompactBooth, HallKey, LiveWork, SectionInfo } from '../types';
+import type {
+  BoothPromosData,
+  CommercialExtraData,
+  CompactBooth,
+  Cp33SamplesData,
+  HallKey,
+  LiveWork,
+  SectionInfo,
+} from '../types';
 import {
   BROAD_CATEGORIES,
   type BroadCategory,
@@ -23,12 +32,23 @@ import {
 } from '../lib/ipCatalog';
 import { HALL_BY_KEY, translateBoothCode } from '../lib/venue';
 import { compareBoothCode, matchBoothCodesDirect } from '../lib/jargon';
+import {
+  getBoothPeakHeatSnapshot,
+  prefetchBoothHeats,
+  sortBoothsByHeat,
+  subscribeBoothHeat,
+} from '../lib/boothHeatCache';
+import { formatHeatCount } from '../lib/workHeatCache';
 import { BoothCoverGrid } from './BoothCoverGrid';
+import { InfiniteScrollSentinel } from './InfiniteScrollSentinel';
 
 interface IpFilterExplorerProps {
   catalog: IpGroup[];
   sections: SectionInfo[];
   booths: CompactBooth[];
+  commercialExtra?: CommercialExtraData | null;
+  cp33Samples?: Cp33SamplesData | null;
+  boothPromos?: BoothPromosData | null;
   hallFilter: HallKey | 'ALL';
   selectedIpIds: Set<string>;
   selectedSectionIndices: Set<number>;
@@ -51,6 +71,9 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
   catalog,
   sections,
   booths,
+  commercialExtra,
+  cp33Samples,
+  boothPromos,
   hallFilter,
   selectedIpIds,
   selectedSectionIndices,
@@ -74,7 +97,19 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
   const [inlineLimit, setInlineLimit] = useState(24);
   const [viewMode, setViewMode] = useState<'ips' | 'booths'>('ips');
   const [boothDisplayMode, setBoothDisplayMode] = useState<'grid' | 'list'>('grid');
-  const [boothPageLimit, setBoothPageLimit] = useState(48);
+  const [boothSortByHeat, setBoothSortByHeat] = useState(false);
+  const [boothPageLimit, setBoothPageLimit] = useState(36);
+  const inlineScrollRef = useRef<HTMLDivElement>(null);
+  const [heatSnapshot, setHeatSnapshot] = useState<Record<string, number>>(() =>
+    getBoothPeakHeatSnapshot()
+  );
+
+  useEffect(() => {
+    setHeatSnapshot(getBoothPeakHeatSnapshot());
+    return subscribeBoothHeat(() => {
+      setHeatSnapshot(getBoothPeakHeatSnapshot());
+    });
+  }, []);
 
   // Count how many IPs exist in each broad category (respecting hall filter)
   const categoryCounts = useMemo(() => {
@@ -145,13 +180,43 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
       .sort(compareBoothCode);
   }, [expandedIpId, expandedSubSecIdx, catalog, booths, hallFilter]);
 
+  const sortedMatchedBooths = useMemo(
+    () => (boothSortByHeat ? sortBoothsByHeat(matchedBooths, heatSnapshot) : matchedBooths),
+    [matchedBooths, boothSortByHeat, heatSnapshot]
+  );
+
+  const sortedExpandedIpBooths = useMemo(
+    () => (boothSortByHeat ? sortBoothsByHeat(expandedIpBooths, heatSnapshot) : expandedIpBooths),
+    [expandedIpBooths, boothSortByHeat, heatSnapshot]
+  );
+
+  useEffect(() => {
+    setBoothPageLimit(36);
+  }, [selectedIpIds, selectedSectionIndices, hallFilter, boothSortByHeat]);
+
+  useEffect(() => {
+    setInlineLimit(24);
+  }, [expandedIpId, expandedSubSecIdx, hallFilter, boothSortByHeat]);
+
+  // Background heat prefetch when user turns on "按热度"
+  useEffect(() => {
+    if (!boothSortByHeat) return;
+    if (viewMode === 'booths' && matchedBooths.length > 0) {
+      return prefetchBoothHeats(matchedBooths, 80);
+    }
+    if (expandedIpBooths.length > 0) {
+      return prefetchBoothHeats(expandedIpBooths, 60);
+    }
+    return undefined;
+  }, [boothSortByHeat, viewMode, matchedBooths, expandedIpBooths]);
+
   const toggleExpandIp = (id: string) => {
     if (expandedIpId === id) {
       setExpandedIpId(null);
     } else {
       setExpandedIpId(id);
       setExpandedSubSecIdx('ALL');
-      setInlineLimit(25);
+      setInlineLimit(24);
     }
   };
 
@@ -310,8 +375,23 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
       {viewMode === 'booths' && hasSelection ? (
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2 flex-wrap text-xs font-bold text-slate-700 dark:text-slate-200">
-            <span>已筛摊位（共 {matchedBooths.length} 摊 · 按摊号顺序）</span>
-            <div className="flex items-center gap-1.5">
+            <span>
+              已筛摊位（共 {sortedMatchedBooths.length} 摊 · {boothSortByHeat ? '按热度↓' : '按摊号'}）
+            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setBoothSortByHeat((v) => !v)}
+                className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                  boothSortByHeat
+                    ? 'border-amber-400 bg-amber-50 text-amber-900 dark:border-amber-500/50 dark:bg-amber-500/20 dark:text-amber-200'
+                    : 'border-slate-200 bg-white text-slate-600 hover:border-amber-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+                title="切换按 CPP 实时刊物热度从高到低排序"
+              >
+                <Flame className={`h-3 w-3 ${boothSortByHeat ? 'fill-amber-500 text-amber-500' : ''}`} />
+                {boothSortByHeat ? '热度↓' : '按热度'}
+              </button>
               <div className="inline-flex rounded-lg border border-slate-200 bg-white overflow-hidden dark:border-slate-700 dark:bg-slate-800">
                 <button
                   type="button"
@@ -340,7 +420,7 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => onOpenCoverGallery('已筛全部 IP', matchedBooths)}
+                onClick={() => onOpenCoverGallery('已筛全部 IP', sortedMatchedBooths)}
                 className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2 py-1 text-[10px] font-bold text-sky-800 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200"
               >
                 <Maximize2 className="h-3 w-3" />
@@ -358,8 +438,11 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
 
           {boothDisplayMode === 'grid' ? (
             <BoothCoverGrid
-              booths={matchedBooths.slice(0, boothPageLimit)}
+              booths={sortedMatchedBooths.slice(0, boothPageLimit)}
               sections={sections}
+              commercialExtra={commercialExtra}
+              cp33Samples={cp33Samples}
+              boothPromos={boothPromos}
               routeBoothSet={routeBoothSet}
               layout="sidebar"
               showInlineRotateBar
@@ -368,9 +451,10 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
               onToggleRoute={onToggleBoothInRoute}
             />
           ) : (
-            matchedBooths.slice(0, boothPageLimit).map((booth) => {
+            sortedMatchedBooths.slice(0, boothPageLimit).map((booth) => {
               const sec = sections[booth.si];
               const added = routeBoothSet.has(booth.c);
+              const heat = heatSnapshot[booth.c.toUpperCase()];
               return (
                 <div
                   key={booth.c}
@@ -385,6 +469,12 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
                       <span className="rounded bg-rose-100 px-1.5 py-0.5 text-xs font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
                         {booth.c}
                       </span>
+                      {typeof heat === 'number' && heat > 0 && (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                          <Flame className="h-2.5 w-2.5 fill-amber-500 text-amber-500" />
+                          {formatHeatCount(heat)}
+                        </span>
+                      )}
                       <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
                         {booth.sn || booth.cn || booth.c}
                       </span>
@@ -411,15 +501,12 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
               );
             })
           )}
-          {matchedBooths.length > boothPageLimit && (
-            <button
-              type="button"
-              onClick={() => setBoothPageLimit((n) => n + 100)}
-              className="w-full rounded-xl border border-slate-300 bg-white py-2 text-xs font-bold text-slate-700 hover:border-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              加载更多摊位（还有 {matchedBooths.length - boothPageLimit} 摊）
-            </button>
-          )}
+          <InfiniteScrollSentinel
+            hasMore={sortedMatchedBooths.length > boothPageLimit}
+            itemCount={Math.min(boothPageLimit, sortedMatchedBooths.length)}
+            onLoadMore={() => setBoothPageLimit((n) => n + 36)}
+            label={`下滑自动加载更多摊位（已显示 ${Math.min(boothPageLimit, sortedMatchedBooths.length)} / ${sortedMatchedBooths.length} 摊）`}
+          />
         </div>
       ) : (
         <div className="space-y-2">
@@ -673,42 +760,60 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
 
                     {/* Direct Inline Booth Cover Grid / Ordered List right inside this IP card! */}
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center justify-between gap-1.5 flex-wrap">
                         <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">
-                          旗下摊位（共 {expandedIpBooths.length} 摊 · 按摊号顺序）：
+                          旗下摊位（共 {sortedExpandedIpBooths.length} 摊 · {boothSortByHeat ? '按热度↓' : '按摊号'}）：
                         </span>
-                        <div className="inline-flex rounded-md border border-slate-200 bg-white overflow-hidden dark:border-slate-700 dark:bg-slate-800">
+                        <div className="flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => setBoothDisplayMode('grid')}
-                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-bold ${
-                              boothDisplayMode === 'grid'
-                                ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
-                                : 'text-slate-600 dark:text-slate-300'
+                            onClick={() => setBoothSortByHeat((v) => !v)}
+                            className={`inline-flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-[10px] font-bold transition ${
+                              boothSortByHeat
+                                ? 'border-amber-400 bg-amber-50 text-amber-900 dark:border-amber-500/50 dark:bg-amber-500/20 dark:text-amber-200'
+                                : 'border-slate-200 bg-white text-slate-600 hover:border-amber-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                             }`}
+                            title="切换按 CPP 实时刊物热度从高到低排序"
                           >
-                            <LayoutGrid className="h-2.5 w-2.5" />
-                            首图
+                            <Flame className={`h-2.5 w-2.5 ${boothSortByHeat ? 'fill-amber-500 text-amber-500' : ''}`} />
+                            {boothSortByHeat ? '热度↓' : '按热度'}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setBoothDisplayMode('list')}
-                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-bold ${
-                              boothDisplayMode === 'list'
-                                ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
-                                : 'text-slate-600 dark:text-slate-300'
-                            }`}
-                          >
-                            <List className="h-2.5 w-2.5" />
-                            列表
-                          </button>
+                          <div className="inline-flex rounded-md border border-slate-200 bg-white overflow-hidden dark:border-slate-700 dark:bg-slate-800">
+                            <button
+                              type="button"
+                              onClick={() => setBoothDisplayMode('grid')}
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-bold ${
+                                boothDisplayMode === 'grid'
+                                  ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                                  : 'text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              <LayoutGrid className="h-2.5 w-2.5" />
+                              首图
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setBoothDisplayMode('list')}
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-bold ${
+                                boothDisplayMode === 'list'
+                                  ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950'
+                                  : 'text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              <List className="h-2.5 w-2.5" />
+                              列表
+                            </button>
+                          </div>
                         </div>
                       </div>
-                      <div className="max-h-[380px] overflow-y-auto pr-0.5 space-y-1.5">
+                      <div ref={inlineScrollRef} className="max-h-[420px] overflow-y-auto pr-0.5 space-y-1.5">
                         {boothDisplayMode === 'grid' ? (
                           <BoothCoverGrid
-                            booths={expandedIpBooths.slice(0, inlineLimit)}
+                            booths={sortedExpandedIpBooths.slice(0, inlineLimit)}
                             sections={sections}
+                            commercialExtra={commercialExtra}
+                            cp33Samples={cp33Samples}
+                            boothPromos={boothPromos}
                             routeBoothSet={routeBoothSet}
                             layout="sidebar"
                             showInlineRotateBar
@@ -717,9 +822,10 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
                             onToggleRoute={onToggleBoothInRoute}
                           />
                         ) : (
-                          expandedIpBooths.slice(0, inlineLimit).map((booth) => {
+                          sortedExpandedIpBooths.slice(0, inlineLimit).map((booth) => {
                             const added = routeBoothSet.has(booth.c);
                             const bSec = sections[booth.si];
+                            const heat = heatSnapshot[booth.c.toUpperCase()];
                             return (
                               <div
                                 key={booth.c}
@@ -734,6 +840,12 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
                                     <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
                                       {booth.c}
                                     </span>
+                                    {typeof heat === 'number' && heat > 0 && (
+                                      <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1 py-0.5 text-[9px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                                        <Flame className="h-2.5 w-2.5 fill-amber-500 text-amber-500" />
+                                        {formatHeatCount(heat)}
+                                      </span>
+                                    )}
                                     <span className="text-[11px] font-bold text-slate-900 dark:text-white truncate">
                                       {booth.sn || booth.cn || booth.c}
                                     </span>
@@ -759,15 +871,14 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
                             );
                           })
                         )}
-                        {expandedIpBooths.length > inlineLimit && (
-                          <button
-                            type="button"
-                            onClick={() => setInlineLimit((n) => n + 24)}
-                            className="w-full rounded-lg border border-slate-200 bg-white py-1.5 text-[11px] font-bold text-sky-700 hover:border-sky-400 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300"
-                          >
-                            展开更多摊位（还有 {expandedIpBooths.length - inlineLimit} 摊）
-                          </button>
-                        )}
+                        <InfiniteScrollSentinel
+                          hasMore={sortedExpandedIpBooths.length > inlineLimit}
+                          itemCount={Math.min(inlineLimit, sortedExpandedIpBooths.length)}
+                          onLoadMore={() => setInlineLimit((n) => n + 24)}
+                          scrollRootRef={inlineScrollRef}
+                          rootMargin="200px 0px"
+                          label={`下滑自动展开更多（还有 ${sortedExpandedIpBooths.length - inlineLimit} 摊）`}
+                        />
                       </div>
                     </div>
                   </div>

@@ -32,8 +32,16 @@ import {
   requestWorkHeats,
 } from '../lib/workHeatCache';
 import { getWorkFreshnessBadge, isCp33RecentWork } from '../lib/workFreshness';
+import {
+  getBoothPeakHeatSnapshot,
+  prefetchBoothHeats,
+  recordBoothPeakHeat,
+  sortBoothsByHeat,
+  subscribeBoothHeat,
+} from '../lib/boothHeatCache';
 import { HALL_BY_KEY } from '../lib/venue';
 import { optimizeCoverThumb } from '../lib/imageUrl';
+import { InfiniteScrollSentinel } from './InfiniteScrollSentinel';
 
 interface BoothCoverTileProps {
   booth: CompactBooth;
@@ -270,8 +278,9 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
     }, [activeWorks, heatMap]);
 
     useEffect(() => {
-      if (peakHeat !== null && onHeatResolved) {
-        onHeatResolved(booth.c, peakHeat);
+      if (peakHeat !== null) {
+        recordBoothPeakHeat(booth.c, peakHeat);
+        if (onHeatResolved) onHeatResolved(booth.c, peakHeat);
       }
     }, [booth.c, peakHeat, onHeatResolved]);
 
@@ -631,12 +640,26 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
   onToggleRoute,
   onClose,
 }) => {
-  const [limit, setLimit] = useState(48);
+  const [limit, setLimit] = useState(36);
   const [onlyRoute, setOnlyRoute] = useState(false);
   const [recentOnly, setRecentOnly] = useState(true);
   const [sortByHeat, setSortByHeat] = useState(false);
   const [cycleEpoch, setCycleEpoch] = useState(0);
-  const [boothPeakHeat, setBoothPeakHeat] = useState<Record<string, number>>({});
+  const [boothPeakHeat, setBoothPeakHeat] = useState<Record<string, number>>(() =>
+    getBoothPeakHeatSnapshot()
+  );
+
+  useEffect(() => {
+    setBoothPeakHeat(getBoothPeakHeatSnapshot());
+    return subscribeBoothHeat(() => {
+      setBoothPeakHeat(getBoothPeakHeatSnapshot());
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!sortByHeat) return;
+    return prefetchBoothHeats(booths, 100);
+  }, [sortByHeat, booths]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -656,14 +679,23 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
   }, [onClose]);
 
   const handleHeatResolved = React.useCallback((code: string, heat: number) => {
-    setBoothPeakHeat((prev) => (prev[code] === heat ? prev : { ...prev, [code]: heat }));
+    recordBoothPeakHeat(code, heat);
   }, []);
 
   const filteredBooths = useMemo(() => {
     const base = onlyRoute ? booths.filter((b) => routeBoothSet.has(b.c)) : booths;
     if (!sortByHeat) return base;
-    return base.slice().sort((a, b) => (boothPeakHeat[b.c] ?? -1) - (boothPeakHeat[a.c] ?? -1));
+    return sortBoothsByHeat(base, boothPeakHeat);
   }, [booths, onlyRoute, routeBoothSet, sortByHeat, boothPeakHeat]);
+
+  const resolvedHeatCount = useMemo(() => {
+    if (!sortByHeat) return 0;
+    let n = 0;
+    for (const b of filteredBooths) {
+      if (typeof boothPeakHeat[b.c.toUpperCase()] === 'number') n += 1;
+    }
+    return n;
+  }, [sortByHeat, filteredBooths, boothPeakHeat]);
 
   const visibleBooths = filteredBooths.slice(0, limit);
 
@@ -728,7 +760,11 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
               title="切换按真实摊号顺序 / 按已加载热度高→低排序"
             >
               <Flame className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{sortByHeat ? '热度↓' : '按热度'}</span>
+              <span className="hidden sm:inline">
+                {sortByHeat
+                  ? `热度↓${resolvedHeatCount < filteredBooths.length ? ` (${resolvedHeatCount}/${filteredBooths.length})` : ''}`
+                  : '按热度'}
+              </span>
             </button>
 
             <button
@@ -785,15 +821,12 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
                 onHeatResolved={handleHeatResolved}
               />
 
-              {filteredBooths.length > limit && (
-                <button
-                  type="button"
-                  onClick={() => setLimit((n) => n + 48)}
-                  className="w-full rounded-xl border border-slate-300 bg-white py-2.5 text-xs font-bold text-sky-700 hover:border-sky-500 hover:bg-sky-50 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300"
-                >
-                  继续加载更多摊位拼图（已显示 {visibleBooths.length} / 共 {filteredBooths.length} 摊）
-                </button>
-              )}
+              <InfiniteScrollSentinel
+                hasMore={filteredBooths.length > limit}
+                itemCount={visibleBooths.length}
+                onLoadMore={() => setLimit((n) => n + 36)}
+                label={`下滑自动加载更多摊位拼图（已显示 ${visibleBooths.length} / 共 ${filteredBooths.length} 摊）`}
+              />
             </div>
           )}
         </div>

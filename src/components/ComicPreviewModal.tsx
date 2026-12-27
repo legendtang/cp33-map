@@ -25,6 +25,7 @@ import {
   resolveAllcppImageUrl,
 } from '../lib/imageUrl';
 import { normalizeQuery } from '../lib/jargon';
+import { InfiniteScrollSentinel } from './InfiniteScrollSentinel';
 
 interface ComicPreviewModalProps {
   samplesData: Cp33SamplesData;
@@ -876,17 +877,12 @@ export const ComicPreviewModal: React.FC<ComicPreviewModalProps> = ({
                   })}
                 </div>
 
-                {visibleCount < filteredComics.length && (
-                  <div className="flex justify-center pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setVisibleCount((n) => n + PAGE_STEP)}
-                      className="rounded-xl border border-slate-300 bg-white px-5 py-2 text-xs font-bold text-slate-700 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                    >
-                      加载更多（已显示 {Math.min(visibleCount, filteredComics.length)} / {filteredComics.length}）
-                    </button>
-                  </div>
-                )}
+                <InfiniteScrollSentinel
+                  hasMore={visibleCount < filteredComics.length}
+                  itemCount={Math.min(visibleCount, filteredComics.length)}
+                  onLoadMore={() => setVisibleCount((n) => n + PAGE_STEP)}
+                  label={`下滑自动加载更多漫画（已显示 ${Math.min(visibleCount, filteredComics.length)} / ${filteredComics.length}）`}
+                />
               </>
             )}
           </div>
