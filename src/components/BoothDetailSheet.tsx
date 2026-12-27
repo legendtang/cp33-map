@@ -51,6 +51,7 @@ import {
 } from '../lib/workHeatCache';
 import { getWorkFreshnessBadge, isCp33RecentWork } from '../lib/workFreshness';
 import { optimizeCoverThumb, optimizeLightboxImage, resolveAllcppImageUrl } from '../lib/imageUrl';
+import { useWorkSortByHeat } from '../lib/sortPrefs';
 import { WorkDetailModal } from './WorkDetailModal';
 
 interface BoothDetailSheetProps {
@@ -115,7 +116,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   const [workFilter, setWorkFilter] = useState('');
   const [recentOnly, setRecentOnly] = useState(true);
   const [worksViewMode, setWorksViewMode] = useState<'grid' | 'list'>('grid');
-  const [sortByHeat, setSortByHeat] = useState(true);
+  const [sortByHeat, setSortByHeat] = useWorkSortByHeat();
   const [workHeats, setWorkHeats] = useState<Record<number, number>>({});
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewWorkIdx, setPreviewWorkIdx] = useState(0);

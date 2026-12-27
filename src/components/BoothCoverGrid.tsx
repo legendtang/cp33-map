@@ -39,6 +39,7 @@ import {
   sortBoothsByHeat,
   subscribeBoothHeat,
 } from '../lib/boothHeatCache';
+import { useBoothSortByHeat } from '../lib/sortPrefs';
 import { HALL_BY_KEY } from '../lib/venue';
 import { optimizeCoverThumb } from '../lib/imageUrl';
 import { InfiniteScrollSentinel } from './InfiniteScrollSentinel';
@@ -643,7 +644,7 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
   const [limit, setLimit] = useState(36);
   const [onlyRoute, setOnlyRoute] = useState(false);
   const [recentOnly, setRecentOnly] = useState(true);
-  const [sortByHeat, setSortByHeat] = useState(false);
+  const [sortByHeat, setSortByHeat] = useBoothSortByHeat();
   const [cycleEpoch, setCycleEpoch] = useState(0);
   const [boothPeakHeat, setBoothPeakHeat] = useState<Record<string, number>>(() =>
     getBoothPeakHeatSnapshot()

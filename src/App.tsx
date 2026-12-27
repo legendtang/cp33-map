@@ -60,6 +60,7 @@ import {
   subscribeBoothHeat,
 } from './lib/boothHeatCache';
 import { formatHeatCount } from './lib/workHeatCache';
+import { useBoothSortByHeat, useLiveSearchOrderBy } from './lib/sortPrefs';
 import { InfiniteScrollSentinel } from './components/InfiniteScrollSentinel';
 import { buildSearchIndex, compareBoothCode, QUICK_IP_CHIPS, runSearch } from './lib/jargon';
 import {
@@ -121,7 +122,7 @@ export default function App() {
   const [liveSearchLoading, setLiveSearchLoading] = useState(false);
   const [liveSearchLoadingMore, setLiveSearchLoadingMore] = useState(false);
   const [liveSearchLoadMoreError, setLiveSearchLoadMoreError] = useState(false);
-  const [liveSearchOrderBy, setLiveSearchOrderBy] = useState<0 | 1>(0);
+  const [liveSearchOrderBy, setLiveSearchOrderBy] = useLiveSearchOrderBy();
   const liveSearchSeqRef = useRef(0);
 
   // Default to full All-IP explorer so users can immediately filter across ALL IPs
@@ -173,7 +174,7 @@ export default function App() {
   const [expandedSearchIps, setExpandedSearchIps] = useState<Set<string>>(() => new Set());
   const [searchCardSubSec, setSearchCardSubSec] = useState<Record<string, number | 'ALL'>>({});
   const [searchBoothViewMode, setSearchBoothViewMode] = useState<'grid' | 'list'>('grid');
-  const [searchBoothSortByHeat, setSearchBoothSortByHeat] = useState(false);
+  const [searchBoothSortByHeat, setSearchBoothSortByHeat] = useBoothSortByHeat();
   const [searchBoothLimit, setSearchBoothLimit] = useState(36);
   const [boothHeatSnapshot, setBoothHeatSnapshot] = useState<Record<string, number>>(() =>
     getBoothPeakHeatSnapshot()

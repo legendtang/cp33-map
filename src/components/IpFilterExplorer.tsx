@@ -38,6 +38,7 @@ import {
   sortBoothsByHeat,
   subscribeBoothHeat,
 } from '../lib/boothHeatCache';
+import { useBoothSortByHeat, useIpDirSortBy } from '../lib/sortPrefs';
 import { formatHeatCount } from '../lib/workHeatCache';
 import { BoothCoverGrid } from './BoothCoverGrid';
 import { InfiniteScrollSentinel } from './InfiniteScrollSentinel';
@@ -91,13 +92,13 @@ export const IpFilterExplorer: React.FC<IpFilterExplorerProps> = ({
 }) => {
   const [category, setCategory] = useState<BroadCategory>('全部');
   const [filterText, setFilterText] = useState('');
-  const [sortBy, setSortBy] = useState<'count' | 'name'>('count');
+  const [sortBy, setSortBy] = useIpDirSortBy();
   const [expandedIpId, setExpandedIpId] = useState<string | null>(null);
   const [expandedSubSecIdx, setExpandedSubSecIdx] = useState<number | 'ALL'>('ALL');
   const [inlineLimit, setInlineLimit] = useState(24);
   const [viewMode, setViewMode] = useState<'ips' | 'booths'>('ips');
   const [boothDisplayMode, setBoothDisplayMode] = useState<'grid' | 'list'>('grid');
-  const [boothSortByHeat, setBoothSortByHeat] = useState(false);
+  const [boothSortByHeat, setBoothSortByHeat] = useBoothSortByHeat();
   const [boothPageLimit, setBoothPageLimit] = useState(36);
   const inlineScrollRef = useRef<HTMLDivElement>(null);
   const [heatSnapshot, setHeatSnapshot] = useState<Record<string, number>>(() =>
