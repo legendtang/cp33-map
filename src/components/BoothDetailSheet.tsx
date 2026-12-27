@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import type {
   ActivityItem,
+  BoothPromoPost,
   CommercialBoothBookingGroup,
   CommercialExtraData,
   CompactBooth,
@@ -49,7 +50,7 @@ import {
   requestWorkHeats,
 } from '../lib/workHeatCache';
 import { getWorkFreshnessBadge, isCp33RecentWork } from '../lib/workFreshness';
-import { optimizeCoverThumb } from '../lib/imageUrl';
+import { optimizeCoverThumb, optimizeLightboxImage, resolveAllcppImageUrl } from '../lib/imageUrl';
 import { WorkDetailModal } from './WorkDetailModal';
 
 interface BoothDetailSheetProps {
@@ -58,6 +59,7 @@ interface BoothDetailSheetProps {
   activities: ActivityItem[];
   commercialExtra?: CommercialExtraData | null;
   boothSamples?: Cp33SampleWork[];
+  boothPromos?: BoothPromoPost[];
   inRoute: boolean;
   isRouteStart?: boolean;
   wantedWorks?: string[];
@@ -83,6 +85,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
   activities,
   commercialExtra,
   boothSamples,
+  boothPromos,
   inRoute,
   isRouteStart = false,
   wantedWorks = [],
@@ -620,6 +623,70 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
           </div>
         )}
 
+        {/* ALLCPP CP33 Tag/Square Booth Promo Posts */}
+        {boothPromos && boothPromos.length > 0 && (
+          <div className="rounded-xl border border-cyan-300 bg-cyan-50/75 p-3 space-y-2.5 dark:border-cyan-500/40 dark:bg-cyan-950/25">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-900 dark:text-cyan-200">
+              <Sparkles className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" />
+              CP33 摊宣图文（ALLCPP 广场 · {boothPromos.length} 篇）
+            </div>
+            <div className="space-y-2">
+              {boothPromos.map((promo) => (
+                <div
+                  key={promo.id}
+                  className="rounded-lg border border-cyan-200/90 bg-white/95 p-2.5 space-y-2 dark:border-cyan-500/25 dark:bg-slate-900/85"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 dark:text-white leading-snug">
+                        {promo.title}
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        发布者：{promo.author || '未知'}
+                        {promo.hotCount > 0 ? ` · 热度 ${promo.hotCount}` : ''}
+                      </div>
+                    </div>
+                    <a
+                      href={promo.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-cyan-300 bg-cyan-50 px-2 py-0.5 text-[10px] font-bold text-cyan-800 hover:bg-cyan-100 dark:border-cyan-500/40 dark:bg-cyan-500/15 dark:text-cyan-200"
+                    >
+                      原帖
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                  </div>
+                  {promo.snippet && (
+                    <p className="text-[11px] leading-relaxed text-slate-700 dark:text-slate-300 line-clamp-4">
+                      {promo.snippet}
+                    </p>
+                  )}
+                  {promo.pics.length > 0 && (
+                    <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                      {promo.pics.map((pic, pi) => (
+                        <button
+                          key={`${promo.id}-pic-${pi}`}
+                          type="button"
+                          onClick={() => setPosterZoomUrl(resolveAllcppImageUrl(pic))}
+                          className="relative h-24 w-20 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100 hover:border-cyan-500 dark:border-slate-700 dark:bg-slate-800"
+                          title="点击放大查看摊宣图"
+                        >
+                          <img
+                            src={optimizeCoverThumb(pic)}
+                            alt={`${promo.title} 摊宣图 ${pi + 1}`}
+                            loading="lazy"
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Action Buttons */}
         <div className="space-y-1.5">
           <div className="grid grid-cols-2 gap-2">
@@ -1046,7 +1113,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
             <X className="h-5 w-5" />
           </button>
           <img
-            src={posterZoomUrl}
+            src={optimizeLightboxImage(posterZoomUrl)}
             alt="展台官方海报大图"
             className="max-h-[90dvh] max-w-[94vw] rounded-xl object-contain shadow-2xl"
             onClick={(e) => e.stopPropagation()}

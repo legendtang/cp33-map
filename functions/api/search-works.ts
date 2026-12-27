@@ -39,9 +39,11 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   }
 
   const url = new URL(context.request.url);
+  const MAX_PAGE = 20;
   const q = (url.searchParams.get('q') || '').trim();
-  const page = Math.max(1, Math.min(20, Number(url.searchParams.get('page') || '1') || 1));
+  const page = Math.max(1, Math.min(MAX_PAGE, Number(url.searchParams.get('page') || '1') || 1));
   const pageSize = Math.max(1, Math.min(30, Number(url.searchParams.get('pageSize') || '20') || 20));
+  const orderBy = url.searchParams.get('orderBy') === '1' ? 1 : 0;
 
   if (!q || q.length > 60) {
     return new Response(
@@ -52,7 +54,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
   const upstream = `https://www.allcpp.cn/api/doujinshi/search.do?eventId=8244&keyword=${encodeURIComponent(
     q
-  )}&orderBy=0&pageNo=${page}&pageSize=${pageSize}`;
+  )}&orderBy=${orderBy}&pageNo=${page}&pageSize=${pageSize}`;
 
   try {
     const resp = await fetch(upstream, {
@@ -75,22 +77,43 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     const parsed: any = JSON.parse(text);
     const res = parsed?.result || {};
     const list: any[] = Array.isArray(res.list) ? res.list : [];
-    const works = list.map((r: any) => ({
-      id: Number(r.doujinshiId || 0),
-      name: String(r.doujinshiName || '').trim(),
-      type: String(r.type || '').trim(),
-      theme: String(r.themeAlias || '').trim(),
-      tags: String(r.tag || '')
-        .split('|')
-        .map((t: string) => t.trim())
-        .filter(Boolean),
-      cover: normalizeImageUrl(r.coverPicUrl),
-      circleName: String(r.circleName || '').trim(),
-      nickname: String(r.nickname || '').trim(),
-      sellStatus: r.sellStatusCode ?? null,
-      sellStatusLabel: String(r.sellStatus || '').trim(),
-      cppUrl: r.doujinshiId ? `https://www.allcpp.cn/d/${r.doujinshiId}.do` : '',
-    }));
+    const works = list.map((r: any) => {
+      const evList: any[] = Array.isArray(r.eventList) ? r.eventList : [];
+      const cp33Ev =
+        evList.find((e: any) => Number(e?.eventID) === 8244 || Number(e?.eventMainId) === 7454) ||
+        evList[0] ||
+        null;
+      const rawPos = String(cp33Ev?.position || '').trim();
+      const authors: string[] = Array.isArray(r.authorList)
+        ? r.authorList
+            .map((a: any) => String(a?.authorName || a?.nickname || '').trim())
+            .filter(Boolean)
+        : [];
+      if (authors.length === 0 && r.nickname) {
+        authors.push(String(r.nickname).trim());
+      }
+      return {
+        id: Number(r.doujinshiId || 0),
+        name: String(r.doujinshiName || '').trim(),
+        type: String(r.type || '').trim(),
+        theme: String(r.themeAlias || '').trim(),
+        tags: String(r.tag || '')
+          .split('|')
+          .map((t: string) => t.trim())
+          .filter(Boolean),
+        cover: normalizeImageUrl(r.coverPicUrl),
+        circleId: String(cp33Ev?.circleId || r.circleID || '').trim(),
+        circleName: String(cp33Ev?.circleName || r.circleName || '').trim(),
+        boothCode: rawPos,
+        boothName: String(cp33Ev?.positionName || '').trim(),
+        authors,
+        nickname: String(r.nickname || '').trim(),
+        hotCount: Number(r.hotCount || 0),
+        sellStatus: r.sellStatusCode ?? null,
+        sellStatusLabel: String(r.sellStatus || '').trim(),
+        cppUrl: r.doujinshiId ? `https://www.allcpp.cn/d/${r.doujinshiId}.do` : '',
+      };
+    });
 
     return new Response(
       JSON.stringify({
@@ -98,6 +121,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
         q,
         total: Number(res.total || works.length),
         page,
+        pageSize,
+        hasMore: page < MAX_PAGE && page * pageSize < Number(res.total || 0) && works.length === pageSize,
         works,
       }),
       {

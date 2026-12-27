@@ -1,4 +1,14 @@
-import type { CompactBooth, Cp33SamplesData, Cp33SampleWork, HallKey, JargonTerm, SectionInfo } from '../types';
+import type {
+  BoothPromoPost,
+  BoothPromosData,
+  CompactBooth,
+  Cp33SamplesData,
+  Cp33SampleWork,
+  HallKey,
+  JargonTerm,
+  SectionInfo,
+  ThemeAliasesData,
+} from '../types';
 import { resolveAllcppImageUrl } from './imageUrl';
 
 export const GENERAL_JARGON: JargonTerm[] = [
@@ -315,6 +325,15 @@ export interface ComicSampleIndexEntry {
   previewUrls: string[];
 }
 
+export interface BoothPromoIndexEntry {
+  promo: BoothPromoPost;
+  boothCodes: string[];
+  titleNorm: string;
+  authorNorm: string;
+  snippetNorm: string;
+  tagsNorm: string[];
+}
+
 export interface SearchIndex {
   sectionNorms: Array<{
     raw: string;
@@ -339,21 +358,28 @@ export interface SearchIndex {
   boothByCode: Map<string, CompactBooth>;
   comicSamples: ComicSampleIndexEntry[];
   comicSamplesByBooth: Map<string, ComicSampleIndexEntry[]>;
+  boothPromos: BoothPromoIndexEntry[];
 }
 
 export function buildSearchIndex(
   sections: SectionInfo[],
   booths: CompactBooth[],
-  cp33Samples?: Cp33SamplesData | null
+  cp33Samples?: Cp33SamplesData | null,
+  boothPromosData?: BoothPromosData | null,
+  themeAliases?: ThemeAliasesData | null
 ): SearchIndex {
-  const sectionNorms = sections.map((s) => {
+  const sectionNorms = sections.map((s, idx) => {
     const core = s.ip.replace(/（[^）]*）|\([^)]*\)/g, '');
+    const extraAliases = themeAliases?.bySectionIndex?.[String(idx)] || [];
+    const mergedAliases = Array.from(
+      new Set([...s.aliases, ...extraAliases].map(normalizeQuery).filter(Boolean))
+    );
     return {
       raw: normalizeQuery(s.raw),
       ip: normalizeQuery(s.ip),
       ipCore: normalizeQuery(core),
       plain: normalizeQuery(s.plain),
-      aliases: s.aliases.map(normalizeQuery).filter(Boolean),
+      aliases: mergedAliases,
       primaryTheme: s.verifiedThemes[0] ? normalizeQuery(s.verifiedThemes[0]) : '',
       themes: s.verifiedThemes.map(normalizeQuery).filter(Boolean),
       tags: s.verifiedTags.map(normalizeQuery).filter(Boolean),
@@ -424,7 +450,39 @@ export function buildSearchIndex(
     }
   }
 
-  return { sectionNorms, boothNorms, boothByCircle, boothByCode, comicSamples, comicSamplesByBooth };
+  const boothPromos: BoothPromoIndexEntry[] = [];
+  if (boothPromosData?.byBooth) {
+    const seenPromoIds = new Map<number, BoothPromoIndexEntry>();
+    for (const [boothCode, list] of Object.entries(boothPromosData.byBooth)) {
+      for (const p of list) {
+        let entry = seenPromoIds.get(p.id);
+        if (!entry) {
+          entry = {
+            promo: p,
+            boothCodes: Array.isArray(p.booths) && p.booths.length > 0 ? [...p.booths] : [boothCode],
+            titleNorm: normalizeQuery(p.title),
+            authorNorm: normalizeQuery(p.author),
+            snippetNorm: normalizeQuery(p.snippet),
+            tagsNorm: (p.tags || []).map(normalizeQuery).filter(Boolean),
+          };
+          seenPromoIds.set(p.id, entry);
+          boothPromos.push(entry);
+        } else if (!entry.boothCodes.includes(boothCode)) {
+          entry.boothCodes.push(boothCode);
+        }
+      }
+    }
+  }
+
+  return {
+    sectionNorms,
+    boothNorms,
+    boothByCircle,
+    boothByCode,
+    comicSamples,
+    comicSamplesByBooth,
+    boothPromos,
+  };
 }
 
 export function runSearch(
@@ -568,6 +626,22 @@ export function runSearch(
     return b.section.count - a.section.count;
   });
 
+  const promoDirectBooths = new Set<string>();
+  const isPromoIntent = q.includes('摊宣');
+  for (const entry of idx.boothPromos) {
+    const hit =
+      isPromoIntent ||
+      entry.titleNorm.includes(q) ||
+      entry.authorNorm.includes(q) ||
+      entry.tagsNorm.some((t) => t.includes(q)) ||
+      (q.length >= 2 && entry.snippetNorm.includes(q));
+    if (hit) {
+      for (const code of entry.boothCodes) {
+        promoDirectBooths.add(code.toUpperCase());
+      }
+    }
+  }
+
   // 3. Match individual booths (booth code with or without hall prefix, shop name, circle name, or top section match)
   const compactBoothQueries = boothQueries.map(compactDigits);
   const matchedBooths: SearchResults['booths'] = [];
@@ -609,6 +683,9 @@ export function runSearch(
     } else if (comicSampleDirectBooths.has(b.c.toUpperCase())) {
       score = 84;
       reason = '原创漫画剧情试阅匹配';
+    } else if (promoDirectBooths.has(b.c.toUpperCase())) {
+      score = 82;
+      reason = 'CP33 摊宣图文匹配';
     } else if ((matchedSectionScore.get(b.si) || 0) >= 66) {
       score = (matchedSectionScore.get(b.si) || 0) * 0.6;
       reason = '所属 IP 专区匹配';
@@ -659,4 +736,5 @@ export const QUICK_IP_CHIPS = [
   { label: '边狱巴士', query: '边狱巴士' },
   { label: '企业展台', query: '企业摊位' },
   { label: '原创创摊', query: '创摊' },
+  { label: '全展无料', query: '无料' },
 ];

@@ -1,7 +1,17 @@
-export const APP_VERSION = 'v3.12';
+export const APP_VERSION = 'v3.13';
 export const APP_VERSION_STORAGE_KEY = 'cp33_seen_version_v1';
 
 export const APP_CHANGELOG: Array<{ version: string; summary: string; bullets: string[] }> = [
+  {
+    version: 'v3.13',
+    summary: '全展 10,000+ 件实名刊物/无料实时搜本 · 官方 8 张高清分馆图 · CPP 摊宣图文关联与实时场馆广播',
+    bullets: [
+      '主搜索新增「全展 CP33 实时搜刊 / 无料」直连 CPP 10,000+ 件展品库（含 8,700+ 件无料），支持按热度排序、直接显示精确摊位号并一键定位地图或收藏进路线',
+      '「官方原图」补全全部 8 张 ALLCPP 官宣高清摊位分布大图（总览图 + 1.1/2.1/3.1/4.1/5.1/6.1/8.1 七大分馆原图）',
+      '自动抓取并关联 ALLCPP 广场带 CP33/COMICUP33 标签与文案中含真实摊位号的摊宣图文，在摊位详情、封面墙与主搜索中均可直接查看摊宣大图',
+      '地图页顶部新增「CPP 场馆实时广播」与各馆开放状态提示，同时并入 1,329 个官方细分题材/街道别名词典提升搜摊召回率',
+    ],
+  },
   {
     version: 'v3.12',
     summary: '新增「CP33 原创漫画剧情抢先看」完整条漫阅读器（4,159 页无裁切试阅）',

@@ -165,6 +165,65 @@ export interface Cp33SamplesData {
   byBooth: Record<string, Cp33SampleWork[]>;
 }
 
+export interface BoothPromoPost {
+  id: number;
+  title: string;
+  author: string;
+  booths: string[];
+  snippet: string;
+  pics: string[];
+  tags: string[];
+  inter: string;
+  hotCount: number;
+  likeCount: number;
+  createTime: string;
+  url: string;
+}
+
+export interface BoothPromosData {
+  eventMainId: number;
+  updatedAt: string;
+  imageBase?: string;
+  source: string;
+  totalPromos: number;
+  totalBooths: number;
+  byBooth: Record<string, BoothPromoPost[]>;
+}
+
+export interface ThemeAliasesData {
+  eventId: number;
+  updatedAt: string;
+  totalOfficialThemes: number;
+  mappedAliasCount: number;
+  bySectionIndex: Record<string, string[]>;
+}
+
+export interface LiveVenueNotice {
+  ok: boolean;
+  notice: string;
+  timestamp: number;
+  gates: Record<string, boolean>;
+}
+
+export interface LiveSearchWork {
+  id: number;
+  name: string;
+  type: string;
+  theme: string;
+  tags: string[];
+  cover: string;
+  circleId: string;
+  circleName: string;
+  boothCode: string;
+  boothName: string;
+  authors: string[];
+  nickname: string;
+  hotCount: number;
+  sellStatus: number | null;
+  sellStatusLabel: string;
+  cppUrl: string;
+}
+
 export interface LiveWork {
   id: number;
   worksId?: number;
