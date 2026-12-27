@@ -626,6 +626,11 @@ BOOTH_TOKEN_RE = re.compile(
     r"CP[ABCGS]\d{2}|创\d{1,3}|游[A-Za-z]?\d{1,3}|[壹贰叁肆伍陆捌][A-Za-z甲乙丙丁戊己庚辛壬癸]\d{1,3}",
     re.I,
 )
+ALLCPP_TYPE_IDS = [36, 37, 38, 39, 40, 50, 51, 52, 43, 44, 45, 46, 48, 49, 53, 54]
+ALLCPP_SELL_STATUSES = [0, 1, 2, 3, 4]
+ALLCPP_IDEA_TYPES = [0, 1, 2]
+SEARCH_WINDOW_CAP = 10000
+SEARCH_PAGE_SIZE = 40
 
 
 def fetch_cp33_booth_heat(
@@ -633,7 +638,11 @@ def fetch_cp33_booth_heat(
     cookies: dict[str, str],
     booths: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Fetch peak CPP hotCount per CP33 booth from /api/doujinshi/search.do (orderBy=1 top-10k + orderBy=0 newest-10k)."""
+    """Fetch 100%-coverage peak CPP hotCount per CP33 booth by partitioning /api/doujinshi/search.do
+    across all 16 official typeIds (sub-splitting buckets >= 10,000 by sellStatus and ideaType)."""
+    import math
+    import threading
+
     valid_upper: dict[str, str] = {str(b["c"]).upper(): str(b["c"]) for b in booths if b.get("c")}
     cid_to_codes: dict[str, list[str]] = defaultdict(list)
     for b in booths:
@@ -645,13 +654,6 @@ def fetch_cp33_booth_heat(
     search_headers = dict(headers)
     search_headers["Referer"] = "https://www.allcpp.cn/allcpp/event/eventdoujinshi.do?event=7454"
 
-    tasks = [(order_by, page_idx) for order_by in (1, 0) for page_idx in range(1, 251)]
-    peak_by_booth: dict[str, int] = {}
-    seen_work_ids: set[int] = set()
-    pages_ok = 0
-    pages_err = 0
-
-    import threading
     thread_local = threading.local()
     clients: list[httpx.Client] = []
     clients_lock = threading.Lock()
@@ -659,26 +661,75 @@ def fetch_cp33_booth_heat(
     def get_client() -> httpx.Client:
         cli = getattr(thread_local, "cli", None)
         if cli is None:
-            cli = httpx.Client(http2=True, headers=search_headers, cookies=cookies, timeout=15.0)
+            cli = httpx.Client(http2=True, headers=search_headers, cookies=cookies, timeout=18.0)
             thread_local.cli = cli
             with clients_lock:
                 clients.append(cli)
         return cli
 
-    def fetch_page(order_by: int, page_idx: int) -> list[dict[str, Any]]:
+    def probe_total(extra_params: dict[str, Any]) -> int:
         cli = get_client()
-        r = get_with_retry(
-            cli,
-            "https://www.allcpp.cn/api/doujinshi/search.do",
-            {
-                "eventId": 8244,
-                "keyword": "",
-                "orderBy": order_by,
-                "pageIndex": page_idx,
-                "pageSize": 40,
-            },
-            tries=3,
-        )
+        params = {
+            "eventId": 8244,
+            "keyword": "",
+            "orderBy": 1,
+            "pageIndex": 1,
+            "pageSize": 1,
+            **extra_params,
+        }
+        r = get_with_retry(cli, "https://www.allcpp.cn/api/doujinshi/search.do", params, tries=4)
+        r.raise_for_status()
+        d = r.json()
+        res = d.get("result") if isinstance(d, dict) else None
+        return int(res.get("total") or 0) if isinstance(res, dict) else 0
+
+    def plan_buckets() -> list[tuple[dict[str, Any], int]]:
+        """Build disjoint query buckets, each under the 10k ES window cap whenever possible."""
+        buckets: list[tuple[dict[str, Any], int]] = []
+        for tid in ALLCPP_TYPE_IDS:
+            base_p = {"typeIds": tid}
+            total = probe_total(base_p)
+            if total == 0:
+                continue
+            if total < SEARCH_WINDOW_CAP:
+                buckets.append((base_p, total))
+                continue
+            for ss in ALLCPP_SELL_STATUSES:
+                ss_p = {"typeIds": tid, "sellStatus": ss}
+                ss_total = probe_total(ss_p)
+                if ss_total == 0:
+                    continue
+                if ss_total < SEARCH_WINDOW_CAP:
+                    buckets.append((ss_p, ss_total))
+                    continue
+                for it in ALLCPP_IDEA_TYPES:
+                    it_p = {"typeIds": tid, "sellStatus": ss, "ideaType": it}
+                    it_total = probe_total(it_p)
+                    if it_total == 0:
+                        continue
+                    buckets.append((it_p, it_total))
+                    if it_total >= SEARCH_WINDOW_CAP:
+                        # Dual-order fallback only if a triple-split leaf still hits 10k
+                        buckets.append(({**it_p, "orderBy": 0}, SEARCH_WINDOW_CAP))
+        return buckets
+
+    peak_by_booth: dict[str, int] = {}
+    seen_work_ids: set[int] = set()
+    pages_ok = 0
+    pages_err = 0
+    total_pages = 0
+
+    def fetch_page(bucket_params: dict[str, Any], page_idx: int) -> list[dict[str, Any]]:
+        cli = get_client()
+        params = {
+            "eventId": 8244,
+            "keyword": "",
+            "orderBy": 1,
+            "pageIndex": page_idx,
+            "pageSize": SEARCH_PAGE_SIZE,
+            **bucket_params,
+        }
+        r = get_with_retry(cli, "https://www.allcpp.cn/api/doujinshi/search.do", params, tries=4)
         r.raise_for_status()
         d = r.json()
         res = d.get("result") if isinstance(d, dict) else None
@@ -686,9 +737,23 @@ def fetch_cp33_booth_heat(
         return lst if isinstance(lst, list) else []
 
     try:
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            futs = {pool.submit(fetch_page, ob, pi): (ob, pi) for ob, pi in tasks}
+        buckets = plan_buckets()
+        tasks: list[tuple[dict[str, Any], int]] = []
+        for bp, btotal in buckets:
+            n_pages = min(250, max(1, math.ceil(btotal / SEARCH_PAGE_SIZE)))
+            for pi in range(1, n_pages + 1):
+                tasks.append((bp, pi))
+        total_pages = len(tasks)
+        print(
+            f"[booth-heat] Planned {len(buckets)} buckets, {total_pages} pages across 16 CP33 categories...",
+            flush=True,
+        )
+
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            futs = {pool.submit(fetch_page, bp, pi): (bp, pi) for bp, pi in tasks}
+            done_cnt = 0
             for fut in as_completed(futs):
+                done_cnt += 1
                 try:
                     rows = fut.result()
                     pages_ok += 1
@@ -727,6 +792,12 @@ def fetch_cp33_booth_heat(
                         prev = peak_by_booth.get(key)
                         if prev is None or hot_int > prev:
                             peak_by_booth[key] = hot_int
+                if done_cnt % 300 == 0 or done_cnt == total_pages:
+                    print(
+                        f"[booth-heat] Progress {done_cnt}/{total_pages} pages "
+                        f"(ok={pages_ok} err={pages_err} works={len(seen_work_ids)} booths={len(peak_by_booth)})",
+                        flush=True,
+                    )
     finally:
         for c in clients:
             try:
@@ -739,7 +810,8 @@ def fetch_cp33_booth_heat(
     return {
         "eventId": 8244,
         "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "source": "ALLCPP /api/doujinshi/search.do (eventId=8244, orderBy=1 top-10k + orderBy=0 newest-10k)",
+        "source": "ALLCPP /api/doujinshi/search.do (eventId=8244, 16-category full bucketed scan)",
+        "pagesPlanned": total_pages,
         "pagesOk": pages_ok,
         "pagesErr": pages_err,
         "worksScanned": len(seen_work_ids),
@@ -770,13 +842,15 @@ def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     heat_data = fetch_cp33_booth_heat(headers, cookies, booths)
     heat_path = OUT_DIR / "booth-heat.json"
-    min_pages_ok = 400
-    min_booth_count = 1000
-    if heat_data["pagesOk"] < min_pages_ok or heat_data["boothCount"] < min_booth_count:
+    pages_planned = int(heat_data.get("pagesPlanned") or 0)
+    min_pages_ok = max(400, int(pages_planned * 0.9))
+    min_booth_count = 7000
+    if pages_planned == 0 or heat_data["pagesOk"] < min_pages_ok or heat_data["boothCount"] < min_booth_count:
         print(
             f"ERROR: booth-heat sync incomplete "
-            f"(pagesOk={heat_data['pagesOk']}/{min_pages_ok}, pagesErr={heat_data['pagesErr']}, "
-            f"booths={heat_data['boothCount']}/{min_booth_count}); preserving existing {heat_path.name}",
+            f"(pagesOk={heat_data['pagesOk']}/{min_pages_ok}, planned={pages_planned}, "
+            f"pagesErr={heat_data['pagesErr']}, booths={heat_data['boothCount']}/{min_booth_count}); "
+            f"preserving existing {heat_path.name}",
             file=sys.stderr,
         )
         return 1

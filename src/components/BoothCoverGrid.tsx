@@ -269,15 +269,17 @@ const BoothCoverTile: React.FC<BoothCoverTileProps> = React.memo(
       return cancel;
     }, [visible, candidateWorkIdsKey]);
 
-    // Compute live peak heat across active works in this booth (reported back to shared boothHeatCache)
+    // Compute live peak heat across active CP33 works in this booth (excluding historical fallback books
+    // so booths with 0 CP33 works never pollute CP33 heat rankings with ancient out-of-print counts)
     const workPeakHeat = useMemo(() => {
+      if (isHistoricalFallback || result?.fallbackHistory) return null;
       let max = -1;
       for (const w of activeWorks) {
         const h = heatMap[w.id] ?? getCachedWorkHeat(w.id);
         if (typeof h === 'number' && h > max) max = h;
       }
       return max >= 0 ? max : null;
-    }, [activeWorks, heatMap]);
+    }, [activeWorks, heatMap, isHistoricalFallback, result?.fallbackHistory]);
 
     // Effective booth peak heat for display: always combines live work heat with pre-seeded booth-heat.json
     // so every heat-ranked card immediately displays its real heat pill from frame 0.

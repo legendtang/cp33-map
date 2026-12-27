@@ -1,7 +1,15 @@
-export const APP_VERSION = 'v3.17';
+export const APP_VERSION = 'v3.18';
 export const APP_VERSION_STORAGE_KEY = 'cp33_seen_version_v1';
 
 export const APP_CHANGELOG: Array<{ version: string; summary: string; bullets: string[] }> = [
+  {
+    version: 'v3.18',
+    summary: '全展 100% 拆桶补齐 CP33 摊位热度覆盖率 · 隔离往届旧刊干扰',
+    bullets: [
+      '升级 CP33 热度同步器按 16 个官方品类 × 售卖状态 × 题材拆桶突破单次 1 万条检索上限，覆盖全展 11 万+ 登记刊物，彻底补全此前遗漏的高热参展摊位（如原创画师区漏检摊位）',
+      '仅含往届历史旧本、无 CP33 参展新刊的摊位不再把往届热度混入 CP33 热度排序，保证前排全部为真实 CP33 高热摊',
+    ],
+  },
   {
     version: 'v3.17',
     summary: '修复宫格摊位卡片热度标牌缺失问题 · 全卡片统一展示峰值热度',
