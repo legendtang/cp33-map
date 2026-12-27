@@ -54,6 +54,13 @@ import type {
   ThemeAliasesData,
 } from './types';
 import { optimizeCoverThumb } from './lib/imageUrl';
+import {
+  getBoothPeakHeatSnapshot,
+  prefetchBoothHeats,
+  subscribeBoothHeat,
+} from './lib/boothHeatCache';
+import { formatHeatCount } from './lib/workHeatCache';
+import { InfiniteScrollSentinel } from './components/InfiniteScrollSentinel';
 import { buildSearchIndex, compareBoothCode, QUICK_IP_CHIPS, runSearch } from './lib/jargon';
 import {
   buildIpCatalog,
@@ -113,6 +120,7 @@ export default function App() {
   const [liveSearchHasMore, setLiveSearchHasMore] = useState(false);
   const [liveSearchLoading, setLiveSearchLoading] = useState(false);
   const [liveSearchLoadingMore, setLiveSearchLoadingMore] = useState(false);
+  const [liveSearchLoadMoreError, setLiveSearchLoadMoreError] = useState(false);
   const [liveSearchOrderBy, setLiveSearchOrderBy] = useState<0 | 1>(0);
   const liveSearchSeqRef = useRef(0);
 
@@ -165,6 +173,11 @@ export default function App() {
   const [expandedSearchIps, setExpandedSearchIps] = useState<Set<string>>(() => new Set());
   const [searchCardSubSec, setSearchCardSubSec] = useState<Record<string, number | 'ALL'>>({});
   const [searchBoothViewMode, setSearchBoothViewMode] = useState<'grid' | 'list'>('grid');
+  const [searchBoothSortByHeat, setSearchBoothSortByHeat] = useState(false);
+  const [searchBoothLimit, setSearchBoothLimit] = useState(36);
+  const [boothHeatSnapshot, setBoothHeatSnapshot] = useState<Record<string, number>>(() =>
+    getBoothPeakHeatSnapshot()
+  );
   const [coverGallery, setCoverGallery] = useState<{
     title: string;
     subtitle?: string;
@@ -409,6 +422,14 @@ export default function App() {
     [sections, booths, cp33Samples, boothPromos, themeAliases]
   );
 
+  // Subscribe to shared booth heat cache for search-tab heat sorting
+  useEffect(() => {
+    setBoothHeatSnapshot(getBoothPeakHeatSnapshot());
+    return subscribeBoothHeat(() => {
+      setBoothHeatSnapshot(getBoothPeakHeatSnapshot());
+    });
+  }, []);
+
   // Fetch live public CP33 venue notice & hall gate status (60s edge-cached, non-fatal offline)
   useEffect(() => {
     let cancelled = false;
@@ -443,6 +464,7 @@ export default function App() {
     const ctrl = new AbortController();
     setLiveSearchLoading(true);
     setLiveSearchLoadingMore(false);
+    setLiveSearchLoadMoreError(false);
     setLiveSearchPage(1);
     setLiveSearchHasMore(false);
     const timer = window.setTimeout(() => {
@@ -506,6 +528,7 @@ export default function App() {
     const nextPage = liveSearchPage + 1;
     const seq = liveSearchSeqRef.current;
     setLiveSearchLoadingMore(true);
+    setLiveSearchLoadMoreError(false);
     try {
       const resp = await fetch(
         `/api/search-works?q=${encodeURIComponent(q)}&page=${nextPage}&pageSize=20&orderBy=${liveSearchOrderBy}`
@@ -526,9 +549,11 @@ export default function App() {
         });
         setLiveSearchPage(nextPage);
         setLiveSearchHasMore(Boolean(data.hasMore));
+      } else {
+        setLiveSearchLoadMoreError(true);
       }
     } catch {
-      // Ignore transient load-more failures
+      if (seq === liveSearchSeqRef.current) setLiveSearchLoadMoreError(true);
     } finally {
       if (seq === liveSearchSeqRef.current) setLiveSearchLoadingMore(false);
     }
@@ -741,6 +766,31 @@ export default function App() {
     }
     return set;
   }, [selectedIpIds, selectedSectionIndices, ipCatalog, query, booths, searchResults, hallFilter]);
+
+  const sortedSearchBooths = useMemo(() => {
+    if (!searchBoothSortByHeat) return searchResults.booths;
+    return searchResults.booths.slice().sort((a, b) => {
+      const ha = boothHeatSnapshot[a.booth.c.toUpperCase()];
+      const hb = boothHeatSnapshot[b.booth.c.toUpperCase()];
+      const aHas = typeof ha === 'number';
+      const bHas = typeof hb === 'number';
+      if (aHas && bHas && ha !== hb) return hb - ha;
+      if (aHas !== bHas) return aHas ? -1 : 1;
+      return 0;
+    });
+  }, [searchResults.booths, searchBoothSortByHeat, boothHeatSnapshot]);
+
+  useEffect(() => {
+    setSearchBoothLimit(36);
+  }, [query, hallFilter, searchBoothSortByHeat]);
+
+  useEffect(() => {
+    if (tab !== 'search' || !searchBoothSortByHeat || searchResults.booths.length === 0) return;
+    return prefetchBoothHeats(
+      searchResults.booths.map((x) => x.booth),
+      searchResults.booths.length
+    );
+  }, [tab, searchBoothSortByHeat, searchResults.booths]);
 
   const plannedRoute = useMemo(
     () => planRoute(routeStops, entryMode, routeStart),
@@ -1454,6 +1504,9 @@ export default function App() {
                 catalog={ipCatalog}
                 sections={sections}
                 booths={booths}
+                commercialExtra={commercialExtra}
+                cp33Samples={cp33Samples}
+                boothPromos={boothPromos}
                 hallFilter={hallFilter}
                 selectedIpIds={selectedIpIds}
                 selectedSectionIndices={selectedSectionIndices}
@@ -2003,14 +2056,27 @@ export default function App() {
                       </div>
                     )}
 
-                    {/* 3. Matched Individual Booths (sorted cleanly by physical booth order, with Cover Grid + Fullscreen Gallery) */}
-                    {searchResults.booths.length > 0 && (
+                    {/* 3. Matched Individual Booths (auto waterfall + optional heat sort, with Cover Grid + Fullscreen Gallery) */}
+                    {sortedSearchBooths.length > 0 && (
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <div className="text-xs font-bold text-rose-700 dark:text-rose-300">
-                            匹配具体铺位（共 {searchResults.booths.length} 摊 · 按摊号顺序）
+                            匹配具体铺位（共 {sortedSearchBooths.length} 摊 · {searchBoothSortByHeat ? '按热度↓' : '按摊号'}）
                           </div>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => setSearchBoothSortByHeat((v) => !v)}
+                              className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-0.5 text-[10px] font-bold transition ${
+                                searchBoothSortByHeat
+                                  ? 'border-amber-400 bg-amber-50 text-amber-900 dark:border-amber-500/50 dark:bg-amber-500/20 dark:text-amber-200'
+                                  : 'border-slate-200 bg-white text-slate-600 hover:border-amber-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                              }`}
+                              title="切换按 CPP 实时刊物热度从高到低排序"
+                            >
+                              <Flame className={`h-3 w-3 ${searchBoothSortByHeat ? 'fill-amber-500 text-amber-500' : ''}`} />
+                              {searchBoothSortByHeat ? '热度↓' : '按热度'}
+                            </button>
                             <div className="inline-flex rounded-lg border border-slate-200 bg-white overflow-hidden dark:border-slate-700 dark:bg-slate-800">
                               <button
                                 type="button"
@@ -2042,7 +2108,7 @@ export default function App() {
                               onClick={() =>
                                 setCoverGallery({
                                   title: `搜索「${query.trim()}」`,
-                                  booths: searchResults.booths.map((x) => x.booth),
+                                  booths: sortedSearchBooths.map((x) => x.booth),
                                 })
                               }
                               className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
@@ -2055,7 +2121,7 @@ export default function App() {
 
                         {searchBoothViewMode === 'grid' ? (
                           <BoothCoverGrid
-                            booths={searchResults.booths.slice(0, 60).map((x) => x.booth)}
+                            booths={sortedSearchBooths.slice(0, searchBoothLimit).map((x) => x.booth)}
                             sections={sections}
                             commercialExtra={commercialExtra}
                             cp33Samples={cp33Samples}
@@ -2069,8 +2135,9 @@ export default function App() {
                           />
                         ) : (
                           <div className="space-y-1.5">
-                            {searchResults.booths.slice(0, 60).map(({ booth, section }) => {
+                            {sortedSearchBooths.slice(0, searchBoothLimit).map(({ booth, section }) => {
                               const added = routeBoothSet.has(booth.c);
+                              const heat = boothHeatSnapshot[booth.c.toUpperCase()];
                               return (
                                 <div
                                   key={booth.c}
@@ -2085,6 +2152,12 @@ export default function App() {
                                       <span className="rounded bg-rose-100 px-1.5 py-0.5 text-xs font-black text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
                                         {booth.c}
                                       </span>
+                                      {typeof heat === 'number' && heat > 0 && (
+                                        <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                                          <Flame className="h-2.5 w-2.5 fill-amber-500 text-amber-500" />
+                                          {formatHeatCount(heat)}
+                                        </span>
+                                      )}
                                       <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
                                         {booth.sn || booth.cn || booth.c}
                                       </span>
@@ -2112,20 +2185,12 @@ export default function App() {
                             })}
                           </div>
                         )}
-                        {searchResults.booths.length > 60 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCoverGallery({
-                                title: `搜索「${query.trim()}」`,
-                                booths: searchResults.booths.map((x) => x.booth),
-                              })
-                            }
-                            className="w-full rounded-xl border border-amber-300 bg-amber-50 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
-                          >
-                            在全屏大宫格查看全部 {searchResults.booths.length} 个摊位首图 →
-                          </button>
-                        )}
+                        <InfiniteScrollSentinel
+                          hasMore={sortedSearchBooths.length > searchBoothLimit}
+                          itemCount={Math.min(searchBoothLimit, sortedSearchBooths.length)}
+                          onLoadMore={() => setSearchBoothLimit((n) => n + 36)}
+                          label={`下滑自动加载更多摊位（已显示 ${Math.min(searchBoothLimit, sortedSearchBooths.length)} / ${sortedSearchBooths.length} 摊）`}
+                        />
                       </div>
                     )}
 
@@ -2281,18 +2346,18 @@ export default function App() {
                                   </div>
                                 );
                               })}
-                            {liveSearchHasMore && !liveSearchLoading && (
-                              <button
-                                type="button"
-                                disabled={liveSearchLoading || liveSearchLoadingMore}
-                                onClick={loadMoreLiveSearchWorks}
-                                className="w-full rounded-xl border border-violet-300 bg-violet-50 py-1.5 text-[11px] font-bold text-violet-800 hover:bg-violet-100 disabled:opacity-50 dark:border-violet-500/40 dark:bg-violet-500/15 dark:text-violet-200"
-                              >
-                                {liveSearchLoadingMore
-                                  ? '正在加载更多 CP33 展品…'
-                                  : `加载更多（已显示 ${liveSearchWorks.length} / ${liveSearchTotal.toLocaleString()}）`}
-                              </button>
-                            )}
+                            <InfiniteScrollSentinel
+                              hasMore={liveSearchHasMore && !liveSearchLoading}
+                              itemCount={liveSearchWorks.length}
+                              loading={liveSearchLoadingMore}
+                              pauseAuto={liveSearchLoadMoreError}
+                              onLoadMore={loadMoreLiveSearchWorks}
+                              label={
+                                liveSearchLoadMoreError
+                                  ? '加载失败，点此重试加载更多 CP33 展品'
+                                  : `下滑自动加载更多 CP33 展品（已显示 ${liveSearchWorks.length} / ${liveSearchTotal.toLocaleString()}）`
+                              }
+                            />
                           </div>
                         )}
                       </div>
