@@ -20,6 +20,7 @@ import os
 import re
 import sys
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -621,9 +622,136 @@ def fetch_official_theme_aliases(cli: httpx.Client, sections: list[dict[str, Any
     }
 
 
+BOOTH_TOKEN_RE = re.compile(
+    r"CP[ABCGS]\d{2}|创\d{1,3}|游[A-Za-z]?\d{1,3}|[壹贰叁肆伍陆捌][A-Za-z甲乙丙丁戊己庚辛壬癸]\d{1,3}",
+    re.I,
+)
+
+
+def fetch_cp33_booth_heat(
+    headers: dict[str, str],
+    cookies: dict[str, str],
+    booths: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Fetch peak CPP hotCount per CP33 booth from /api/doujinshi/search.do (orderBy=1 top-10k + orderBy=0 newest-10k)."""
+    valid_upper: dict[str, str] = {str(b["c"]).upper(): str(b["c"]) for b in booths if b.get("c")}
+    cid_to_codes: dict[str, list[str]] = defaultdict(list)
+    for b in booths:
+        cid = str(b.get("cid") or "").strip()
+        code = str(b.get("c") or "").strip()
+        if cid and code:
+            cid_to_codes[cid].append(code)
+
+    search_headers = dict(headers)
+    search_headers["Referer"] = "https://www.allcpp.cn/allcpp/event/eventdoujinshi.do?event=7454"
+
+    tasks = [(order_by, page_idx) for order_by in (1, 0) for page_idx in range(1, 251)]
+    peak_by_booth: dict[str, int] = {}
+    seen_work_ids: set[int] = set()
+    pages_ok = 0
+    pages_err = 0
+
+    import threading
+    thread_local = threading.local()
+    clients: list[httpx.Client] = []
+    clients_lock = threading.Lock()
+
+    def get_client() -> httpx.Client:
+        cli = getattr(thread_local, "cli", None)
+        if cli is None:
+            cli = httpx.Client(http2=True, headers=search_headers, cookies=cookies, timeout=15.0)
+            thread_local.cli = cli
+            with clients_lock:
+                clients.append(cli)
+        return cli
+
+    def fetch_page(order_by: int, page_idx: int) -> list[dict[str, Any]]:
+        cli = get_client()
+        r = get_with_retry(
+            cli,
+            "https://www.allcpp.cn/api/doujinshi/search.do",
+            {
+                "eventId": 8244,
+                "keyword": "",
+                "orderBy": order_by,
+                "pageIndex": page_idx,
+                "pageSize": 40,
+            },
+            tries=3,
+        )
+        r.raise_for_status()
+        d = r.json()
+        res = d.get("result") if isinstance(d, dict) else None
+        lst = res.get("list") if isinstance(res, dict) else None
+        return lst if isinstance(lst, list) else []
+
+    try:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futs = {pool.submit(fetch_page, ob, pi): (ob, pi) for ob, pi in tasks}
+            for fut in as_completed(futs):
+                try:
+                    rows = fut.result()
+                    pages_ok += 1
+                except Exception:
+                    pages_err += 1
+                    continue
+                for r in rows:
+                    did = int(r.get("doujinshiId") or 0)
+                    if did > 0:
+                        seen_work_ids.add(did)
+                    hot = r.get("hotCount")
+                    if not isinstance(hot, (int, float)) or hot < 0:
+                        continue
+                    hot_int = int(hot)
+                    ev_list = r.get("eventList") if isinstance(r.get("eventList"), list) else []
+                    cp33_evs = [
+                        e for e in ev_list
+                        if isinstance(e, dict) and (int(e.get("eventID") or 0) == 8244 or int(e.get("eventMainId") or 0) == 7454)
+                    ]
+                    if not cp33_evs:
+                        continue
+                    matched_codes: set[str] = set()
+                    for ev in cp33_evs:
+                        pos = str(ev.get("position") or "").strip()
+                        if pos:
+                            for tok in BOOTH_TOKEN_RE.findall(pos):
+                                canon = valid_upper.get(tok.upper())
+                                if canon:
+                                    matched_codes.add(canon)
+                        if not matched_codes:
+                            cid = str(ev.get("circleId") or r.get("circleID") or "").strip()
+                            for c in cid_to_codes.get(cid, ()):
+                                matched_codes.add(c)
+                    for code in matched_codes:
+                        key = code.upper()
+                        prev = peak_by_booth.get(key)
+                        if prev is None or hot_int > prev:
+                            peak_by_booth[key] = hot_int
+    finally:
+        for c in clients:
+            try:
+                c.close()
+            except Exception:
+                pass
+
+    # Sort keys descending by heat for readability & compact gzip compression
+    sorted_by_booth = dict(sorted(peak_by_booth.items(), key=lambda kv: (-kv[1], kv[0])))
+    return {
+        "eventId": 8244,
+        "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "source": "ALLCPP /api/doujinshi/search.do (eventId=8244, orderBy=1 top-10k + orderBy=0 newest-10k)",
+        "pagesOk": pages_ok,
+        "pagesErr": pages_err,
+        "worksScanned": len(seen_work_ids),
+        "boothCount": len(sorted_by_booth),
+        "byBooth": sorted_by_booth,
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Sync ALLCPP logged-in commercial booth & CP33 sample datasets")
     ap.add_argument("--cookie-file", default=str(DEFAULT_COOKIE_FILE))
+    ap.add_argument("--heat-only", action="store_true", help="Only sync public/data/booth-heat.json")
     args = ap.parse_args()
 
     booths = json.loads(BOOTHS_JSON.read_text(encoding="utf-8"))
@@ -638,6 +766,28 @@ def main() -> int:
         "Origin": "https://cp.allcpp.cn",
         "Referer": "https://cp.allcpp.cn/",
     }
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    heat_data = fetch_cp33_booth_heat(headers, cookies, booths)
+    heat_path = OUT_DIR / "booth-heat.json"
+    min_pages_ok = 400
+    min_booth_count = 1000
+    if heat_data["pagesOk"] < min_pages_ok or heat_data["boothCount"] < min_booth_count:
+        print(
+            f"ERROR: booth-heat sync incomplete "
+            f"(pagesOk={heat_data['pagesOk']}/{min_pages_ok}, pagesErr={heat_data['pagesErr']}, "
+            f"booths={heat_data['boothCount']}/{min_booth_count}); preserving existing {heat_path.name}",
+            file=sys.stderr,
+        )
+        return 1
+    tmp_heat_path = heat_path.with_suffix(".json.tmp")
+    tmp_heat_path.write_text(json.dumps(heat_data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    tmp_heat_path.replace(heat_path)
+    print(f"Synced booth-heat.json:       {heat_path.stat().st_size/1024:.1f} KB | "
+          f"booths={heat_data['boothCount']} works={heat_data['worksScanned']} "
+          f"pagesOk={heat_data['pagesOk']} pagesErr={heat_data['pagesErr']}")
+    if args.heat_only:
+        return 0
 
     valid_codes = {b["c"] for b in booths}
     with httpx.Client(http2=True, headers=headers, cookies=cookies, timeout=15.0) as cli:

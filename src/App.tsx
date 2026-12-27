@@ -55,9 +55,9 @@ import type {
 } from './types';
 import { optimizeCoverThumb } from './lib/imageUrl';
 import {
-  getBoothPeakHeatSnapshot,
   prefetchBoothHeats,
-  subscribeBoothHeat,
+  seedBoothPeakHeats,
+  useStableHeatSortedBooths,
 } from './lib/boothHeatCache';
 import { formatHeatCount } from './lib/workHeatCache';
 import { useBoothSortByHeat, useLiveSearchOrderBy } from './lib/sortPrefs';
@@ -89,6 +89,8 @@ import { APP_CHANGELOG, APP_VERSION, APP_VERSION_STORAGE_KEY } from './lib/versi
 import type { LiveWork } from './types';
 
 type SidebarTab = 'ips' | 'search' | 'route' | 'jargon' | 'activities';
+
+const getSearchHitBoothCode = (hit: { booth: CompactBooth }) => hit.booth.c;
 
 const STORAGE_STOPS_KEY = 'cp33_route_stops_v1';
 const STORAGE_ENTRY_KEY = 'cp33_entry_mode_v1';
@@ -176,9 +178,6 @@ export default function App() {
   const [searchBoothViewMode, setSearchBoothViewMode] = useState<'grid' | 'list'>('grid');
   const [searchBoothSortByHeat, setSearchBoothSortByHeat] = useBoothSortByHeat();
   const [searchBoothLimit, setSearchBoothLimit] = useState(36);
-  const [boothHeatSnapshot, setBoothHeatSnapshot] = useState<Record<string, number>>(() =>
-    getBoothPeakHeatSnapshot()
-  );
   const [coverGallery, setCoverGallery] = useState<{
     title: string;
     subtitle?: string;
@@ -394,9 +393,15 @@ export default function App() {
       fetch('/data/theme-aliases.json')
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
+      fetch('/data/booth-heat.json')
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
     ])
-      .then(([secData, boothData, extraData, comExtraData, samplesData, promosData, aliasesData]) => {
+      .then(([secData, boothData, extraData, comExtraData, samplesData, promosData, aliasesData, heatData]) => {
         if (cancelled) return;
+        if (heatData?.byBooth && typeof heatData.byBooth === 'object') {
+          seedBoothPeakHeats(heatData.byBooth);
+        }
         setSections(secData);
         setBooths(boothData);
         setObstacles(extraData.obstacles || []);
@@ -422,14 +427,6 @@ export default function App() {
     () => buildSearchIndex(sections, booths, cp33Samples, boothPromos, themeAliases),
     [sections, booths, cp33Samples, boothPromos, themeAliases]
   );
-
-  // Subscribe to shared booth heat cache for search-tab heat sorting
-  useEffect(() => {
-    setBoothHeatSnapshot(getBoothPeakHeatSnapshot());
-    return subscribeBoothHeat(() => {
-      setBoothHeatSnapshot(getBoothPeakHeatSnapshot());
-    });
-  }, []);
 
   // Fetch live public CP33 venue notice & hall gate status (60s edge-cached, non-fatal offline)
   useEffect(() => {
@@ -768,18 +765,18 @@ export default function App() {
     return set;
   }, [selectedIpIds, selectedSectionIndices, ipCatalog, query, booths, searchResults, hallFilter]);
 
-  const sortedSearchBooths = useMemo(() => {
-    if (!searchBoothSortByHeat) return searchResults.booths;
-    return searchResults.booths.slice().sort((a, b) => {
-      const ha = boothHeatSnapshot[a.booth.c.toUpperCase()];
-      const hb = boothHeatSnapshot[b.booth.c.toUpperCase()];
-      const aHas = typeof ha === 'number';
-      const bHas = typeof hb === 'number';
-      if (aHas && bHas && ha !== hb) return hb - ha;
-      if (aHas !== bHas) return aHas ? -1 : 1;
-      return 0;
-    });
-  }, [searchResults.booths, searchBoothSortByHeat, boothHeatSnapshot]);
+  const searchBoothResetKey = `${query.trim()}|${hallFilter}`;
+  const {
+    items: sortedSearchBooths,
+    liveHeat: boothHeatSnapshot,
+    hasPendingReorder: hasSearchHeatReorder,
+    applyLiveOrder: applySearchLiveHeatOrder,
+  } = useStableHeatSortedBooths(
+    searchResults.booths,
+    getSearchHitBoothCode,
+    searchBoothSortByHeat,
+    searchBoothResetKey
+  );
 
   useEffect(() => {
     setSearchBoothLimit(36);
@@ -2073,11 +2070,22 @@ export default function App() {
                                   ? 'border-amber-400 bg-amber-50 text-amber-900 dark:border-amber-500/50 dark:bg-amber-500/20 dark:text-amber-200'
                                   : 'border-slate-200 bg-white text-slate-600 hover:border-amber-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                               }`}
-                              title="切换按 CPP 实时刊物热度从高到低排序"
+                              title="切换按 CPP 刊物热度从高到低排序（浏览中保持顺序锁定不跳动）"
                             >
                               <Flame className={`h-3 w-3 ${searchBoothSortByHeat ? 'fill-amber-500 text-amber-500' : ''}`} />
                               {searchBoothSortByHeat ? '热度↓' : '按热度'}
                             </button>
+                            {searchBoothSortByHeat && hasSearchHeatReorder && (
+                              <button
+                                type="button"
+                                onClick={applySearchLiveHeatOrder}
+                                className="inline-flex items-center gap-0.5 rounded-lg border border-sky-400 bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-800 hover:bg-sky-100 active:scale-95 transition dark:border-sky-400/60 dark:bg-sky-500/20 dark:text-sky-200"
+                                title="已拉取到新的实时热度，点击按最新热度重新排序"
+                              >
+                                <RefreshCw className="h-2.5 w-2.5" />
+                                有更新·重排
+                              </button>
+                            )}
                             <div className="inline-flex rounded-lg border border-slate-200 bg-white overflow-hidden dark:border-slate-700 dark:bg-slate-800">
                               <button
                                 type="button"
@@ -2109,7 +2117,7 @@ export default function App() {
                               onClick={() =>
                                 setCoverGallery({
                                   title: `搜索「${query.trim()}」`,
-                                  booths: sortedSearchBooths.map((x) => x.booth),
+                                  booths: searchResults.booths.map((x) => x.booth),
                                 })
                               }
                               className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"

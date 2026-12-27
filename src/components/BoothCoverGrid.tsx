@@ -33,11 +33,9 @@ import {
 } from '../lib/workHeatCache';
 import { getWorkFreshnessBadge, isCp33RecentWork } from '../lib/workFreshness';
 import {
-  getBoothPeakHeatSnapshot,
   prefetchBoothHeats,
   recordBoothPeakHeat,
-  sortBoothsByHeat,
-  subscribeBoothHeat,
+  useStableHeatSortedBooths,
 } from '../lib/boothHeatCache';
 import { useBoothSortByHeat } from '../lib/sortPrefs';
 import { HALL_BY_KEY } from '../lib/venue';
@@ -627,6 +625,8 @@ interface BoothCoverGalleryModalProps {
   onClose: () => void;
 }
 
+const getGalleryBoothCode = (b: CompactBooth) => b.c;
+
 export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
   title,
   subtitle,
@@ -646,16 +646,6 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
   const [recentOnly, setRecentOnly] = useState(true);
   const [sortByHeat, setSortByHeat] = useBoothSortByHeat();
   const [cycleEpoch, setCycleEpoch] = useState(0);
-  const [boothPeakHeat, setBoothPeakHeat] = useState<Record<string, number>>(() =>
-    getBoothPeakHeatSnapshot()
-  );
-
-  useEffect(() => {
-    setBoothPeakHeat(getBoothPeakHeatSnapshot());
-    return subscribeBoothHeat(() => {
-      setBoothPeakHeat(getBoothPeakHeatSnapshot());
-    });
-  }, []);
 
   useEffect(() => {
     if (!sortByHeat) return;
@@ -683,20 +673,24 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
     recordBoothPeakHeat(code, heat);
   }, []);
 
-  const filteredBooths = useMemo(() => {
-    const base = onlyRoute ? booths.filter((b) => routeBoothSet.has(b.c)) : booths;
-    if (!sortByHeat) return base;
-    return sortBoothsByHeat(base, boothPeakHeat);
-  }, [booths, onlyRoute, routeBoothSet, sortByHeat, boothPeakHeat]);
+  const baseBooths = useMemo(
+    () => (onlyRoute ? booths.filter((b) => routeBoothSet.has(b.c)) : booths),
+    [booths, onlyRoute, routeBoothSet]
+  );
 
-  const resolvedHeatCount = useMemo(() => {
-    if (!sortByHeat) return 0;
-    let n = 0;
-    for (const b of filteredBooths) {
-      if (typeof boothPeakHeat[b.c.toUpperCase()] === 'number') n += 1;
-    }
-    return n;
-  }, [sortByHeat, filteredBooths, boothPeakHeat]);
+  const galleryResetKey = `${title}|${subtitle ?? ''}|${onlyRoute ? '1' : '0'}|${baseBooths.length}|${baseBooths[0]?.c ?? ''}`;
+
+  const {
+    items: filteredBooths,
+    hasPendingReorder: hasGalleryHeatReorder,
+    resolvedCount: resolvedHeatCount,
+    applyLiveOrder: applyGalleryLiveHeatOrder,
+  } = useStableHeatSortedBooths(
+    baseBooths,
+    getGalleryBoothCode,
+    sortByHeat,
+    galleryResetKey
+  );
 
   const visibleBooths = filteredBooths.slice(0, limit);
 
@@ -758,7 +752,7 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
                   ? 'border-amber-500 bg-amber-500 text-slate-950'
                   : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-amber-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
               }`}
-              title="切换按真实摊号顺序 / 按已加载热度高→低排序"
+              title="切换按真实摊号顺序 / 按刊物热度高→低排序（浏览中保持顺序锁定不跳动）"
             >
               <Flame className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">
@@ -767,6 +761,18 @@ export const BoothCoverGalleryModal: React.FC<BoothCoverGalleryModalProps> = ({
                   : '按热度'}
               </span>
             </button>
+
+            {sortByHeat && hasGalleryHeatReorder && (
+              <button
+                type="button"
+                onClick={applyGalleryLiveHeatOrder}
+                className="inline-flex h-9 sm:h-8 items-center gap-1 rounded-xl border border-sky-400 bg-sky-50 px-2.5 text-[11px] font-bold text-sky-800 hover:bg-sky-100 active:scale-95 transition dark:border-sky-400/60 dark:bg-sky-500/20 dark:text-sky-200"
+                title="已拉取到新的实时热度，点击按最新热度重新排序"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>重排</span>
+              </button>
+            )}
 
             <button
               type="button"
