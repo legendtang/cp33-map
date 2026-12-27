@@ -50,7 +50,7 @@ import {
   requestWorkHeats,
 } from '../lib/workHeatCache';
 import { getWorkFreshnessBadge, isCp33RecentWork } from '../lib/workFreshness';
-import { optimizeCoverThumb } from '../lib/imageUrl';
+import { optimizeCoverThumb, optimizeLightboxImage, resolveAllcppImageUrl } from '../lib/imageUrl';
 import { WorkDetailModal } from './WorkDetailModal';
 
 interface BoothDetailSheetProps {
@@ -667,7 +667,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
                         <button
                           key={`${promo.id}-pic-${pi}`}
                           type="button"
-                          onClick={() => setPosterZoomUrl(pic)}
+                          onClick={() => setPosterZoomUrl(resolveAllcppImageUrl(pic))}
                           className="relative h-24 w-20 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100 hover:border-cyan-500 dark:border-slate-700 dark:bg-slate-800"
                           title="点击放大查看摊宣图"
                         >
@@ -1113,7 +1113,7 @@ export const BoothDetailSheet: React.FC<BoothDetailSheetProps> = ({
             <X className="h-5 w-5" />
           </button>
           <img
-            src={posterZoomUrl}
+            src={optimizeLightboxImage(posterZoomUrl)}
             alt="展台官方海报大图"
             className="max-h-[90dvh] max-w-[94vw] rounded-xl object-contain shadow-2xl"
             onClick={(e) => e.stopPropagation()}

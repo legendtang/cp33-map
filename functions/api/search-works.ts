@@ -39,8 +39,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   }
 
   const url = new URL(context.request.url);
+  const MAX_PAGE = 20;
   const q = (url.searchParams.get('q') || '').trim();
-  const page = Math.max(1, Math.min(20, Number(url.searchParams.get('page') || '1') || 1));
+  const page = Math.max(1, Math.min(MAX_PAGE, Number(url.searchParams.get('page') || '1') || 1));
   const pageSize = Math.max(1, Math.min(30, Number(url.searchParams.get('pageSize') || '20') || 20));
   const orderBy = url.searchParams.get('orderBy') === '1' ? 1 : 0;
 
@@ -121,7 +122,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
         total: Number(res.total || works.length),
         page,
         pageSize,
-        hasMore: page * pageSize < Number(res.total || 0) && works.length === pageSize,
+        hasMore: page < MAX_PAGE && page * pageSize < Number(res.total || 0) && works.length === pageSize,
         works,
       }),
       {

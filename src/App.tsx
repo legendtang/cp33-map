@@ -443,6 +443,8 @@ export default function App() {
     const ctrl = new AbortController();
     setLiveSearchLoading(true);
     setLiveSearchLoadingMore(false);
+    setLiveSearchPage(1);
+    setLiveSearchHasMore(false);
     const timer = window.setTimeout(() => {
       fetch(
         `/api/search-works?q=${encodeURIComponent(q)}&page=1&pageSize=20&orderBy=${liveSearchOrderBy}`,
@@ -500,7 +502,7 @@ export default function App() {
 
   const loadMoreLiveSearchWorks = useCallback(async () => {
     const q = query.trim();
-    if (!q || liveSearchLoadingMore || !liveSearchHasMore) return;
+    if (!q || liveSearchLoading || liveSearchLoadingMore || !liveSearchHasMore) return;
     const nextPage = liveSearchPage + 1;
     const seq = liveSearchSeqRef.current;
     setLiveSearchLoadingMore(true);
@@ -530,7 +532,7 @@ export default function App() {
     } finally {
       if (seq === liveSearchSeqRef.current) setLiveSearchLoadingMore(false);
     }
-  }, [query, liveSearchLoadingMore, liveSearchHasMore, liveSearchPage, liveSearchOrderBy]);
+  }, [query, liveSearchLoading, liveSearchLoadingMore, liveSearchHasMore, liveSearchPage, liveSearchOrderBy]);
   const ipCatalog = useMemo(() => buildIpCatalog(sections, booths), [sections, booths]);
   const validIpIdSet = useMemo(() => new Set(ipCatalog.map((g) => g.id)), [ipCatalog]);
 
@@ -2279,10 +2281,10 @@ export default function App() {
                                   </div>
                                 );
                               })}
-                            {liveSearchHasMore && (
+                            {liveSearchHasMore && !liveSearchLoading && (
                               <button
                                 type="button"
-                                disabled={liveSearchLoadingMore}
+                                disabled={liveSearchLoading || liveSearchLoadingMore}
                                 onClick={loadMoreLiveSearchWorks}
                                 className="w-full rounded-xl border border-violet-300 bg-violet-50 py-1.5 text-[11px] font-bold text-violet-800 hover:bg-violet-100 disabled:opacity-50 dark:border-violet-500/40 dark:bg-violet-500/15 dark:text-violet-200"
                               >
