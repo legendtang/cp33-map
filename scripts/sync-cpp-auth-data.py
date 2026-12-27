@@ -770,7 +770,19 @@ def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     heat_data = fetch_cp33_booth_heat(headers, cookies, booths)
     heat_path = OUT_DIR / "booth-heat.json"
-    heat_path.write_text(json.dumps(heat_data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    min_pages_ok = 400
+    min_booth_count = 1000
+    if heat_data["pagesOk"] < min_pages_ok or heat_data["boothCount"] < min_booth_count:
+        print(
+            f"ERROR: booth-heat sync incomplete "
+            f"(pagesOk={heat_data['pagesOk']}/{min_pages_ok}, pagesErr={heat_data['pagesErr']}, "
+            f"booths={heat_data['boothCount']}/{min_booth_count}); preserving existing {heat_path.name}",
+            file=sys.stderr,
+        )
+        return 1
+    tmp_heat_path = heat_path.with_suffix(".json.tmp")
+    tmp_heat_path.write_text(json.dumps(heat_data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    tmp_heat_path.replace(heat_path)
     print(f"Synced booth-heat.json:       {heat_path.stat().st_size/1024:.1f} KB | "
           f"booths={heat_data['boothCount']} works={heat_data['worksScanned']} "
           f"pagesOk={heat_data['pagesOk']} pagesErr={heat_data['pagesErr']}")
