@@ -47,26 +47,67 @@ function readStoredComicSort(fallback: ComicSortKey): ComicSortKey {
   return fallback;
 }
 
+function readStoredIpDirSort(fallback: IpDirSortKey): IpDirSortKey {
+  try {
+    const v = localStorage.getItem(STORAGE_KEYS.ipDirSortBy);
+    if (v === 'count' || v === 'name') return v;
+  } catch {}
+  return fallback;
+}
+
 // Authoritative in-memory state + in-tab listeners (safe even when localStorage throws in private mode)
 let boothSortMemory = readStoredBool(STORAGE_KEYS.boothSortByHeat, false);
 const boothSortListeners = new Set<(val: boolean) => void>();
 
+let workSortMemory = readStoredBool(STORAGE_KEYS.workSortByHeat, true);
+const workSortListeners = new Set<(val: boolean) => void>();
+
+let liveOrderMemory: 0 | 1 = readStoredLiveOrder(0);
+const liveOrderListeners = new Set<(val: 0 | 1) => void>();
+
+let comicSortMemory: ComicSortKey = readStoredComicSort('hot');
+const comicSortListeners = new Set<(val: ComicSortKey) => void>();
+
+let ipDirSortMemory: IpDirSortKey = readStoredIpDirSort('count');
+const ipDirSortListeners = new Set<(val: IpDirSortKey) => void>();
+
+// Single global cross-tab storage listener stays alive even when modals/sheets are unmounted
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e: StorageEvent) => {
+    if (e.key === null || e.key === STORAGE_KEYS.boothSortByHeat) {
+      boothSortMemory = readStoredBool(STORAGE_KEYS.boothSortByHeat, false);
+      for (const fn of boothSortListeners) fn(boothSortMemory);
+    }
+    if (e.key === null || e.key === STORAGE_KEYS.workSortByHeat) {
+      workSortMemory = readStoredBool(STORAGE_KEYS.workSortByHeat, true);
+      for (const fn of workSortListeners) fn(workSortMemory);
+    }
+    if (e.key === null || e.key === STORAGE_KEYS.liveSearchOrderBy) {
+      liveOrderMemory = readStoredLiveOrder(0);
+      for (const fn of liveOrderListeners) fn(liveOrderMemory);
+    }
+    if (e.key === null || e.key === STORAGE_KEYS.comicSortBy) {
+      comicSortMemory = readStoredComicSort('hot');
+      for (const fn of comicSortListeners) fn(comicSortMemory);
+    }
+    if (e.key === null || e.key === STORAGE_KEYS.ipDirSortBy) {
+      ipDirSortMemory = readStoredIpDirSort('count');
+      for (const fn of ipDirSortListeners) fn(ipDirSortMemory);
+    }
+  });
+}
+
 export function useBoothSortByHeat(): [boolean, (next: boolean | ((prev: boolean) => boolean)) => void] {
-  const [sortByHeat, setState] = useState<boolean>(() => boothSortMemory);
+  const [sortByHeat, setState] = useState<boolean>(() => {
+    boothSortMemory = readStoredBool(STORAGE_KEYS.boothSortByHeat, boothSortMemory);
+    return boothSortMemory;
+  });
 
   useEffect(() => {
     const onLocal = (val: boolean) => setState(val);
     boothSortListeners.add(onLocal);
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEYS.boothSortByHeat) {
-        boothSortMemory = readStoredBool(STORAGE_KEYS.boothSortByHeat, false);
-        setState(boothSortMemory);
-      }
-    };
-    window.addEventListener('storage', onStorage);
     return () => {
       boothSortListeners.delete(onLocal);
-      window.removeEventListener('storage', onStorage);
     };
   }, []);
 
@@ -80,25 +121,17 @@ export function useBoothSortByHeat(): [boolean, (next: boolean | ((prev: boolean
   return [sortByHeat, setSortByHeat];
 }
 
-let workSortMemory = readStoredBool(STORAGE_KEYS.workSortByHeat, true);
-const workSortListeners = new Set<(val: boolean) => void>();
-
 export function useWorkSortByHeat(): [boolean, (next: boolean | ((prev: boolean) => boolean)) => void] {
-  const [sortByHeat, setState] = useState<boolean>(() => workSortMemory);
+  const [sortByHeat, setState] = useState<boolean>(() => {
+    workSortMemory = readStoredBool(STORAGE_KEYS.workSortByHeat, workSortMemory);
+    return workSortMemory;
+  });
 
   useEffect(() => {
     const onLocal = (val: boolean) => setState(val);
     workSortListeners.add(onLocal);
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEYS.workSortByHeat) {
-        workSortMemory = readStoredBool(STORAGE_KEYS.workSortByHeat, true);
-        setState(workSortMemory);
-      }
-    };
-    window.addEventListener('storage', onStorage);
     return () => {
       workSortListeners.delete(onLocal);
-      window.removeEventListener('storage', onStorage);
     };
   }, []);
 
@@ -112,52 +145,74 @@ export function useWorkSortByHeat(): [boolean, (next: boolean | ((prev: boolean)
   return [sortByHeat, setSortByHeat];
 }
 
-let liveOrderMemory: 0 | 1 = readStoredLiveOrder(0);
-
 export function useLiveSearchOrderBy(): [0 | 1, (next: 0 | 1) => void] {
-  const [orderBy, setState] = useState<0 | 1>(() => liveOrderMemory);
+  const [orderBy, setState] = useState<0 | 1>(() => {
+    liveOrderMemory = readStoredLiveOrder(liveOrderMemory);
+    return liveOrderMemory;
+  });
+
+  useEffect(() => {
+    const onLocal = (val: 0 | 1) => setState(val);
+    liveOrderListeners.add(onLocal);
+    return () => {
+      liveOrderListeners.delete(onLocal);
+    };
+  }, []);
 
   const setOrderBy = useCallback((next: 0 | 1) => {
     liveOrderMemory = next;
     writeStoredValue(STORAGE_KEYS.liveSearchOrderBy, String(next));
-    setState(next);
+    for (const fn of liveOrderListeners) fn(next);
   }, []);
 
   return [orderBy, setOrderBy];
 }
 
-let comicSortMemory: ComicSortKey = readStoredComicSort('hot');
-
 export function useComicSortBy(): [ComicSortKey, (next: ComicSortKey) => void] {
-  const [sortBy, setState] = useState<ComicSortKey>(() => comicSortMemory);
+  const [sortBy, setState] = useState<ComicSortKey>(() => {
+    comicSortMemory = readStoredComicSort(comicSortMemory);
+    return comicSortMemory;
+  });
+
+  useEffect(() => {
+    const onLocal = (val: ComicSortKey) => setState(val);
+    comicSortListeners.add(onLocal);
+    return () => {
+      comicSortListeners.delete(onLocal);
+    };
+  }, []);
 
   const setSortBy = useCallback((next: ComicSortKey) => {
     comicSortMemory = next;
     writeStoredValue(STORAGE_KEYS.comicSortBy, next);
-    setState(next);
+    for (const fn of comicSortListeners) fn(next);
   }, []);
 
   return [sortBy, setSortBy];
 }
 
-function readStoredIpDirSort(fallback: IpDirSortKey): IpDirSortKey {
-  try {
-    const v = localStorage.getItem(STORAGE_KEYS.ipDirSortBy);
-    if (v === 'count' || v === 'name') return v;
-  } catch {}
-  return fallback;
-}
+export function useIpDirSortBy(): [
+  IpDirSortKey,
+  (next: IpDirSortKey | ((prev: IpDirSortKey) => IpDirSortKey)) => void,
+] {
+  const [sortBy, setState] = useState<IpDirSortKey>(() => {
+    ipDirSortMemory = readStoredIpDirSort(ipDirSortMemory);
+    return ipDirSortMemory;
+  });
 
-let ipDirSortMemory: IpDirSortKey = readStoredIpDirSort('count');
-
-export function useIpDirSortBy(): [IpDirSortKey, (next: IpDirSortKey | ((prev: IpDirSortKey) => IpDirSortKey)) => void] {
-  const [sortBy, setState] = useState<IpDirSortKey>(() => ipDirSortMemory);
+  useEffect(() => {
+    const onLocal = (val: IpDirSortKey) => setState(val);
+    ipDirSortListeners.add(onLocal);
+    return () => {
+      ipDirSortListeners.delete(onLocal);
+    };
+  }, []);
 
   const setSortBy = useCallback((next: IpDirSortKey | ((prev: IpDirSortKey) => IpDirSortKey)) => {
     const resolved = typeof next === 'function' ? next(ipDirSortMemory) : next;
     ipDirSortMemory = resolved;
     writeStoredValue(STORAGE_KEYS.ipDirSortBy, resolved);
-    setState(resolved);
+    for (const fn of ipDirSortListeners) fn(resolved);
   }, []);
 
   return [sortBy, setSortBy];
